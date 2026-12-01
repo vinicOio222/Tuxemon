@@ -1,43 +1,60 @@
 version: 1
 enabled: true
-mode: observation
+mode: active
 
+# Reward configuration for dynamic difficulty adjustment
+# Defines the minimum and maximum multipliers for experience and money rewards based on player performance
+rewards:
+  experience:
+    minimum: 0.8
+    maximum: 1.2
+  money:
+    minimum: 0.8
+    maximum: 1.2
+  window: 5
+  min_battles: 3
+  deadband: 0.05
+  gain: 1.0
+  max_step: 0.10
+
+# Fuzzy logic configuration for dynamic difficulty adjustment
+# Defines the rules for evaluating player performance based on player and opponent levels
 fuzzy:
   centroid_steps: 100
   rules:
     - name: player_low_opponent_low
       player: low
       opponent: low
-      pressure: moderate
+      performance: moderate
     - name: player_low_opponent_moderate
       player: low
       opponent: moderate
-      pressure: high
+      performance: low
     - name: player_low_opponent_high
       player: low
       opponent: high
-      pressure: high
+      performance: low
     - name: player_moderate_opponent_low
       player: moderate
       opponent: low
-      pressure: low
+      performance: high
     - name: both_moderate
       player: moderate
       opponent: moderate
-      pressure: moderate
+      performance: moderate
     - name: player_moderate_opponent_high
       player: moderate
       opponent: high
-      pressure: high
+      performance: low
     - name: player_high_opponent_low
       player: high
       opponent: low
-      pressure: low
+      performance: high
     - name: player_high_opponent_moderate
       player: high
       opponent: moderate
-      pressure: low
+      performance: high
     - name: both_high
       player: high
       opponent: high
-      pressure: moderate
+      performance: moderate

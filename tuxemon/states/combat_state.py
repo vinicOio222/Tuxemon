@@ -38,6 +38,7 @@ import logging
 import random
 from collections import deque
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from functools import partial
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -58,11 +59,25 @@ from tuxemon.db import (
     MonsterModel,
     OutputBattle,
 )
-from tuxemon.dda.controller import ObservationController
-from tuxemon.dda.knowledge import load_dda_settings
-from tuxemon.dda.types import DDA_VARIABLE, DDA_CAMPAIGN_VARIABLE
+from tuxemon.dda.controller import DDAController
+from tuxemon.dda.knowledge import (
+    DDASettings,
+    load_dda_settings,
+)
+from tuxemon.dda.policy import (
+    RewardState,
+    dump_reward_state,
+    load_reward_state,
+)
 from tuxemon.dda.telemetry import TelemetryRecorder
-from tuxemon.dda.types import SnapshotPhase
+from tuxemon.dda.types import (
+    DDA_CAMPAIGN_VARIABLE,
+    DDA_REWARD_STATE_VARIABLE,
+    DDA_VARIABLE,
+    DDAAnalysisMode,
+    SnapshotPhase,
+    TelemetryEventType,
+)
 from tuxemon.entity.npc import NPC
 from tuxemon.graphics import load_and_scale
 from tuxemon.item.item import Item
@@ -139,13 +154,11 @@ def record_telemetry(
         return False
 
 
-def create_dda_controller(
-    context: CombatContext,
-    enabled: bool,
-    player_model: PlayerModel,
-    recorder: TelemetryRecorder,
-) -> ObservationController | None:
-    """Create observation only for eligible battles and valid campaign settings."""
+def load_eligible_dda_settings(
+    context: CombatContext, enabled: bool
+) -> DDASettings | None:
+    """Return the campaign's DDA settings for battles that DDA may affect."""
+
     if (
         not enabled
         or context.combat_type is not CombatType.TRAINER
@@ -155,14 +168,46 @@ def create_dda_controller(
 
     campaign = context.session.player.game_variables.get(DDA_CAMPAIGN_VARIABLE)
     if not isinstance(campaign, str) or not campaign:
-        logger.warning("DDA observation disabled: campaign is missing from save")
+        logger.warning("DDA disabled: campaign is missing from save")
         return None
     try:
         settings = load_dda_settings(campaign)
-        if settings.enabled and settings.mode == "observation":
-            return ObservationController(settings, player_model, recorder)
     except Exception:
-        logger.exception("DDA observation initialization failed for %s", campaign)
+        logger.exception("DDA settings failed to load for %s", campaign)
+        return None
+    return settings if settings.enabled else None
+
+
+def load_active_dda_settings(
+    context: CombatContext, enabled: bool
+) -> DDASettings | None:
+    """Return the campaign's settings only when the battle runs in active mode."""
+
+    settings = load_eligible_dda_settings(context, enabled)
+    if settings is None or settings.mode != DDAAnalysisMode.ACTIVE:
+        return None
+    return settings
+
+
+def create_dda_controller(
+    context: CombatContext,
+    enabled: bool,
+    player_model: PlayerModel,
+    recorder: TelemetryRecorder,
+    reward_state: RewardState | None = None,
+) -> DDAController | None:
+    """Create the DDA controller for eligible battles and valid settings."""
+
+    settings = load_eligible_dda_settings(context, enabled)
+    if settings is None or settings.mode not in (
+        DDAAnalysisMode.OBSERVATION,
+        DDAAnalysisMode.ACTIVE,
+    ):
+        return None
+    try:
+        return DDAController(settings, player_model, recorder, reward_state)
+    except Exception:
+        logger.exception("DDA observation initialization failed")
     return None
 
 
@@ -244,12 +289,26 @@ class CombatState(CombatAnimations):
                 else None
             )
         )
+        # Rewards use the multipliers fixed at battle start; the controller
+        # updates the history only after the battle ends.
+        active_settings = load_active_dda_settings(context, self.dda_enabled)
+        initial_reward_state = RewardState()
+        if active_settings is not None and active_settings.rewards is not None:
+            initial_reward_state = load_reward_state(
+                self.session.player.game_variables.get(
+                    DDA_REWARD_STATE_VARIABLE
+                ),
+                active_settings.rewards,
+            )
         self.dda_controller = create_dda_controller(
             context,
             self.dda_enabled,
             self.client.dda_player_model,
             self.telemetry_recorder,
+            initial_reward_state,
         )
+        self.reward_multipliers = initial_reward_state.multipliers
+        self.reward_adjustments_recorded = active_settings is not None
 
         # Record the start of the battle for telemetry purposes.
         record_telemetry(
@@ -258,6 +317,17 @@ class CombatState(CombatAnimations):
             combat_type=context.combat_type.value,
             battle_mode=context.battle_mode.value,
         )
+        if active_settings is not None:
+            record_telemetry(
+                self.telemetry_recorder.record,
+                TelemetryEventType.DDA_APPLIED,
+                self.combat_session.turn,
+                {
+                    "experience": self.reward_multipliers.experience,
+                    "money": self.reward_multipliers.money,
+                    "history": len(initial_reward_state.scores),
+                },
+            )
 
         self._lock_update = self.client.config.combat_click_to_continue
         self.create_combat_dialog()
@@ -702,6 +772,7 @@ class CombatState(CombatAnimations):
             )
             if not self.telemetry_end_recorded:
                 return
+            record_telemetry(self._finish_dda_battle, outcome)
 
         if self.dda_controller is not None:
             record_telemetry(self.dda_controller.close)
@@ -712,6 +783,16 @@ class CombatState(CombatAnimations):
         self.telemetry_export_queued = record_telemetry(
             self.client.telemetry_exporter.submit, self.telemetry_recorder
         )
+
+    def _finish_dda_battle(self, outcome: str) -> None:
+        """Let the controller adapt rewards and save the resulting state."""
+        if self.dda_controller is None:
+            return
+        state = self.dda_controller.finish_battle(outcome)
+        if state is not None:
+            self.session.player.game_variables.set(
+                DDA_REWARD_STATE_VARIABLE, dump_reward_state(state)
+            )
 
     def finalize_telemetry(self) -> None:
         """Close a battle that is ending or leaving the state stack."""
@@ -1081,9 +1162,19 @@ class CombatState(CombatAnimations):
         )
         combat_type = self.combat_session.combat_type
         calculator = self.combat_session.get_calculator(combat_type)
-        reward_system = RewardSystem(self.session, combat_type, calculator)
+        reward_system = RewardSystem(
+            self.session, combat_type, calculator, self.reward_multipliers
+        )
         reward_system.apply_penalties(monster)
         rewards = reward_system.award_rewards(monster)
+        if self.reward_adjustments_recorded:
+            for adjustment in rewards.adjustments:
+                record_telemetry(
+                    self.telemetry_recorder.record,
+                    TelemetryEventType.DDA_APPLIED,
+                    self.combat_session.turn,
+                    asdict(adjustment),
+                )
 
         # Record telemetry after applying rewards
         record_telemetry(

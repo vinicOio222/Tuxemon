@@ -14,39 +14,39 @@ fuzzy:
     - name: player_low_opponent_low
       player: low
       opponent: low
-      pressure: moderate
+      performance: moderate
     - name: player_low_opponent_moderate
       player: low
       opponent: moderate
-      pressure: high
+      performance: low
     - name: player_low_opponent_high
       player: low
       opponent: high
-      pressure: high
+      performance: low
     - name: player_moderate_opponent_low
       player: moderate
       opponent: low
-      pressure: low
+      performance: high
     - name: both_moderate
       player: moderate
       opponent: moderate
-      pressure: moderate
+      performance: moderate
     - name: player_moderate_opponent_high
       player: moderate
       opponent: high
-      pressure: high
+      performance: low
     - name: player_high_opponent_low
       player: high
       opponent: low
-      pressure: low
+      performance: high
     - name: player_high_opponent_moderate
       player: high
       opponent: moderate
-      pressure: low
+      performance: high
     - name: both_high
       player: high
       opponent: high
-      pressure: moderate
+      performance: moderate
 """
 
 
@@ -94,7 +94,7 @@ def test_enabled_settings_load_fuzzy_rules(mods_root: Path) -> None:
                 "    - name: player_high_opponent_moderate\n"
                 "      player: high\n"
                 "      opponent: moderate\n"
-                "      pressure: low\n",
+                "      performance: high\n",
                 "",
             ),
             id="incomplete_rule_coverage",
@@ -109,7 +109,7 @@ def test_enabled_settings_load_fuzzy_rules(mods_root: Path) -> None:
                 "    - name: both_moderate\n"
                 "      player: low\n"
                 "      opponent: low\n"
-                "      pressure: high\n"
+                "      performance: low\n"
                 "    - name: both_moderate\n",
             ),
             id="duplicate_rule_name",
@@ -121,6 +121,12 @@ def test_invalid_file_disables_dda(mods_root: Path, text: str) -> None:
     settings = knowledge.load_dda_settings("campaign")
     assert settings.enabled is False
     assert knowledge.load_dda_enabled("campaign") is False
+
+
+def test_active_mode_requires_reward_settings(mods_root: Path) -> None:
+    write_dda(mods_root, VALID_DDA_YAML + "mode: active\n")
+    settings = knowledge.load_dda_settings("campaign")
+    assert settings.enabled is False
 
 
 def test_legacy_config_defaults_to_disabled_observation(mods_root: Path) -> None:

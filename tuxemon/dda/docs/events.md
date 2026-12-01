@@ -10,7 +10,7 @@ Envelope (always present):
 | Field | Type | Notes |
 | --- | --- | --- |
 | `schema_version` | string | `TELEMETRY_SCHEMA_VERSION` (`0.2.0`). |
-| `event_type` | string | One of `battle_started`, `action`, `switch`, `monster_snapshot`, `dda_analysis`, `battle_ended`. |
+| `event_type` | string | One of `battle_started`, `action`, `switch`, `monster_snapshot`, `dda_analysis`, `dda_applied`, `battle_ended`. |
 | `battle_id` | string | Battle identifier; the recorder generates a UUID by default. |
 | `turn` | int | Turn number, zero or greater. The combat producer emits events in non-decreasing turn order. |
 | `data` | object | Payload, described below. |
@@ -97,16 +97,40 @@ occur later.
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `mode` | string | Always `observation`; no adjustment is applied. |
+| `mode` | string | `observation` or `active`. In `observation`, no adjustment is applied. |
 | `config_version` | integer | DDA schema version used for inference. |
 | `indicators` | object or null | Four normalized combat indicators, or null if unavailable. |
 | `memberships` | object | Fuzzy input and output degrees; empty when unavailable. |
 | `activated_rules` | array | Names of activated rules. |
-| `pressure` | number or null | Estimated relative pressure, or null when unavailable. |
-| `unavailable_reason` | string or null | Reason when no pressure is available. |
+| `performance` | number or null | Estimated player performance in `[0, 1]`, or null when unavailable. |
+| `unavailable_reason` | string or null | Reason when no performance estimate is available. |
 
 `config_version` identifies the schema, not an immutable configuration
 snapshot. Preserve the campaign YAML separately when reproducing experiments.
+
+### `dda_applied`
+
+Added in `0.2.0`. Emitted once at the start of an eligible battle when the
+campaign runs in `active` mode with `rewards` settings. It records the reward
+multipliers used for the whole battle.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `experience` | number | Experience multiplier applied to awards in this battle. |
+| `money` | number | Money multiplier applied to the trainer prize. |
+| `history` | integer | Completed battles in the reward history used to compute them. |
+
+Each awarded value also emits one `dda_applied` event when it is granted, with
+the fields below. These events have `kind`, `recipient`, `base`, `multiplier`,
+and `final` instead of the start-of-battle fields above.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `kind` | string | `experience` or `money`. |
+| `recipient` | string | Winner or non-participant slug, or `purse` for the trainer prize. |
+| `base` | number | Value before the multiplier. |
+| `multiplier` | number | Multiplier applied to this award. |
+| `final` | number | Value granted. |
 
 Export is off by default. Set `gameplay.dda_telemetry_export: true` in the
 config to write each finalized battle to JSONL. Live observation runs either

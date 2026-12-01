@@ -3,13 +3,28 @@
 ## Objective and Scope
 
 Implement adaptive difficulty using MAPE-K and fuzzy logic in Tuxemon.
-Start with single battles against trainers; expand only after validating the
-prototype. Inference estimates combat pressure/challenge, not player skill
-directly.
+The adaptation targets rewards (experience and money, later items) and bounded
+monster attribute modifiers, based on the player's recent performance. Enemy
+and trainer AI are out of scope.
 
-Planned modes: disabled (original AI), observation (analysis without adaptation),
-and active (bounded adjustments). Do not change the player's monsters,
-inventory, rewards, or damage rules as part of the first prototype.
+Start with single battles against trainers; expand only after validating the
+prototype. Inference estimates the player's performance (dominance over the
+opponent) from combat outcomes, not player skill directly. Its validity must be
+shown against observed outcomes before any adjustment is applied.
+
+Planned modes: disabled (no adaptation), observation (analysis without
+adaptation), and active (bounded adjustments of rewards and, in a later phase,
+monster attributes). Do not change combat rules, damage formulas, capture rules,
+or trainer AI. Do not add or remove items from the inventory in the first
+prototype.
+
+Open decisions, to be resolved before the matching phase starts:
+
+- Monster attribute changes: temporary (battle-local, restored at the end) or
+  persistent (saved in the game). Temporary changes come first.
+- Cross-battle persistence: whether performance history and adjustment state
+  are stored in saves (section 4).
+- Which attributes and item rewards are eligible (sections 7 and 8).
 
 ## Planned Structure
 
@@ -21,7 +36,6 @@ tuxemon/dda/
 		fuzzy.py
 		player_model.py
 		policy.py
-		adapters.py
 		controller.py
 		knowledge.py
 		TODO.md
@@ -35,7 +49,6 @@ tests/tuxemon/
 		test_dda_fuzzy.py
 		test_dda_player_model.py
 		test_dda_policy.py
-		test_dda_adapters.py
 		test_dda_controller.py
 ```
 
@@ -46,15 +59,15 @@ planned structure, not a list of files already implemented.
 | --- | --- | --- |
 | telemetry.py | Observations and JSONL export | Monitor |
 | indicators.py | Initial baseline and normalized signals | Monitor/Analyze |
-| fuzzy.py | Membership degrees, rules, inference, and defuzzification | Analyze |
+| fuzzy.py | Membership degrees, rules, inference, and defuzzification of player performance | Analyze |
 | player_model.py | Representation of the player's state and performance | Analyze |
-| policy.py | Adjustment selection, bounds, and stability | Plan |
-| adapters.py | Applying adjustments to the game's AI | Execute |
+| policy.py | Reward and attribute adjustment selection, bounds, cooldown, and stability | Plan |
+| combat/reward_system.py | Applying reward multipliers at award time (Phase A); attribute modifiers later | Execute |
 | controller.py | Coordination and per-battle lifecycle | Orchestration |
 | knowledge.py | Validated configuration and bounded history | Knowledge |
 | mods/dda.yaml | Versioned rules, bounds, and parameters | Knowledge |
 
-Flow: observation -> indicators -> fuzzy inference -> policy -> adapter.
+Flow: observation -> indicators -> fuzzy inference -> policy -> reward application.
 The controller coordinates the flow; knowledge provides configuration and
 history. Indicators, fuzzy inference, and policy must not depend on graphical
 interfaces.
@@ -115,6 +128,12 @@ failures that do not change combat logic or prevent the battle from continuing.
 - [x] Test known calculations, asymmetric teams, captures, ownership changes,
 	initially fainted members, rewards, and incomplete inputs.
 
+- [ ] Add player-performance indicators (share of damage dealt by the player's
+	team, HP lost by the player's team, outcome, and turns to win), each with a
+	documented unit and denominator.
+- [ ] Add cross-battle indicators (recent win/loss window, streaks) only after the
+	persistence decision in section 4.
+
 Completion: identical events produce identical live/offline indicators,
 with documented units, denominators, and bounds. See the [indicator
 contract](./docs/indicators.md). Combat indicators are frozen at the first
@@ -130,18 +149,31 @@ replay tool remains future work.
 	maximum aggregation, and sampled-centroid defuzzification.
 - [x] Define version-1 input/output universes and overlapping low, moderate,
 	and high membership functions; see the [fuzzy inference contract](./docs/fuzzy.md).
-- [x] Define numeric pressure in `[0, 1]` with low, moderate, and high terms.
+- [x] Define numeric performance in `[0, 1]` with low, moderate, and high terms.
 - [x] Configure all nine team-strength term combinations. Test balanced
 	healthy/weakened teams and relative player/opponent advantage.
 - [x] Return an unavailable result with a reason for missing/invalid inputs
 	or when no rule activates; never convert it into an adjustment.
 - [x] Return membership degrees, activated rule names, output-term
-	activations, and the crisp pressure for explainability.
+	activations, and the crisp performance for explainability.
 - [ ] Calibrate parameters across multiple battles, not a single victory.
 - [x] Test boundaries, overlaps, complete rule coverage, finite values,
 	determinism, and expected trends in controlled scenarios.
+- [x] Reframe the output from relative combat pressure to player performance
+	(dominance): the rule outputs are inverted and the reward policy maps the
+	output with `2p - 1` (see [performance mapping](./docs/fuzzy.md)).
+- [ ] Re-justify the equal weighting of health and availability for performance,
+	since it was adopted for the earlier pressure formulation and remains
+	provisional for performance.
+- [ ] Validate that the performance estimate agrees with observed outcomes
+	(win/loss, damage share, turns to win) before any adjustment depends on it.
+	Early observation-mode battles (after the freeze and team-size fixes) show
+	the right direction but small amplitude in losses; validation is not complete.
 
-Implementation and controlled tests are complete without changing the game.
+Implementation and controlled tests for the performance version are complete
+without changing the game in observation mode. The inverted rule base is an
+unvalidated modeling choice, so active reward adjustment depends on the
+validation items above.
 The section is not empirically complete until the external-library comparison
 and multi-battle calibration are performed. See the [fuzzy inference
 contract](./docs/fuzzy.md) for assumptions and limitations.
@@ -150,8 +182,9 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 
 - [x] Per-campaign switch in `mods/<slug>/dda.yaml` (`version`, `enabled`;
 	missing or invalid means disabled), stored in the `dda_enabled` variable.
-- [ ] Extend dda.yaml with modes, inputs, rules, bounds, intervals, and
-	eligible trainers.
+- [ ] Extend dda.yaml with modes, inputs, rules, adjustment bounds (reward
+	multipliers and attribute modifier limits), intervals, and eligible trainer
+	battles.
 - [ ] Separate immutable configuration from battle state and recent history.
 - [ ] Bound the history window and define resets between battles/sessions.
 - [ ] Record the configuration version used in each experiment.
@@ -159,8 +192,10 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 	on failure, with clear diagnostics.
 - [ ] Test incomplete YAML, inverted bounds, unknown versions, and isolation
 	between two battles.
-- [ ] Decide whether cross-session persistence is needed; do not change the
-	save format without a requirement and compatibility tests for old saves.
+- [ ] Decide whether performance history and adjustment state must persist in
+	saves. This decision gates persistent attribute changes (section 7). Do not
+	change the save format without a requirement and compatibility tests for old
+	saves.
 
 ## 5. Controller: Observation Mode
 
@@ -177,34 +212,61 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 - [ ] Manually validate observation in a real single trainer battle, including
 	loading a save, and inspect its exported `dda_analysis` events.
 
-## 6. Plan: Stable Policy
+## 6. Plan: Stable Reward and Attribute Policy
 
-- [ ] Define DifficultyProfile and plans to maintain, increase, or reduce
-	challenge.
-- [ ] Relate estimated pressure to a justified target range, without treating
-	every victory as a reason to increase difficulty.
-- [ ] Apply hysteresis, a minimum interval, per-adjustment limits, and absolute
-	bounds.
+- [ ] Define AdjustmentProfile: reward multipliers (experience and money; items
+	in a later phase) and bounded monster attribute modifiers. The neutral profile
+	must reproduce the original game exactly.
+- [ ] Define a target performance range. Make rewards harder when the player
+	dominates over sustained battles, and easier when the player struggles. Do not
+	treat every victory as a reason to reduce rewards.
+- [x] Use the recent-battle history window (section 4) and require a minimum
+	number of completed battles before any adjustment.
+- [ ] Apply hysteresis, a minimum interval measured in battles (not turns),
+	per-step limits, and absolute bounds. Implemented: deadband, per-step limit,
+	and bounds. Pending: the minimum interval in battles.
 - [ ] Smooth signals/history only when necessary and justified.
-- [ ] Do not adapt with insufficient evidence, outside the scope, or for
-	excluded trainers; respect already committed/scheduled actions.
+- [x] Compute plans only from completed battles. Apply them to the next battle,
+	never mid-battle and never retroactively to rewards already awarded.
+- [ ] Do not adapt with insufficient evidence, for excluded trainers, or when the
+	save has no valid history.
+- [ ] Account for the feedback loop: higher rewards or stronger monsters change
+	the player's future performance. Check for runaway progression.
 - [ ] Emit dda_plan with justification and previous/proposed profiles.
-- [ ] Test oscillation, saturation, cooldown, and no-adjustment cases.
+- [ ] Test oscillation, saturation, cooldown, no-adjustment cases, and rejection of
+	values outside the configured bounds.
 
-## 7. Execute: AI Adapters
+## 7. Execute: Reward and Attribute Adapters
 
-- [ ] Choose an initial trainer behavior parameter and verify that changing
-	it actually changes challenge before adding others.
-- [ ] Connect DifficultyProfile to technique/target selection or item use,
-	preserving valid actions and actual resource availability.
-- [ ] Account for trainer-specific rules and random decision paths:
-	not all trainers use the same weights or evaluators.
-- [ ] Do not modify shared cached YAML objects; use battle-local parameters
-	and restore them at the end.
-- [ ] Do not change player attributes or rewrite actions in progress.
-- [ ] Emit dda_applied with effective parameters, not just the proposed plan.
-- [ ] Test disabled-mode equivalence to the original AI, bounds, unavailable
-	techniques, exhausted items, and absence of state leakage between battles.
+Phase A, rewards (first active phase):
+
+- [x] Apply the experience and money multipliers at award time in the existing
+	reward path (RewardSystem and RewardCalculator), using the battle-local
+	multipliers. Keep the original values in disabled and observation modes.
+- [x] Emit dda_applied with the base value, multiplier, and final value of each
+	award. Each award emits one event with kind, recipient, base, multiplier,
+	and final.
+- [x] Do not modify the reward data loaded from mod YAML; compute values per battle.
+- [x] Persist cross-battle reward history in the save (game variable
+	`dda_reward_state`) and update it only at battle end.
+- [ ] Decide on item rewards (extra drops or bonus items) only after the
+	experience and money phase. They change the inventory and need their own tests.
+
+Phase B, monster attributes (after the persistence decision in section 4):
+
+- [ ] Choose the first attribute to modify. Add others only after a measured
+	change in combat outcomes from the first.
+- [ ] Implement modifiers as a layer over the computed properties of Monster
+	(hp, melee, ranged, armour, dodge, speed), not as direct writes to base stats.
+- [ ] Implement temporary (battle-local, restored at the end) modifiers first.
+	Persistent modifiers need the decision in section 4 and save compatibility tests.
+- [ ] Bound modifiers per monster, per step, and in total. Do not modify species
+	data or shared cached objects.
+- [ ] Apply attribute modifiers at battle start only. Do not change HP or
+	rewrite actions in progress.
+- [ ] Emit dda_applied with the effective attribute values.
+- [ ] Test disabled-mode equivalence to the original game, bounds, restoration
+	after battle, and absence of state leakage between battles.
 
 ## 8. Integration, Fixes, and Evaluation
 
@@ -221,12 +283,15 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 - [ ] Define an evaluation protocol: fixed difficulty as the baseline and DDA
 	with frozen parameters during evaluation data collection.
 - [ ] Separate calibration battles from those used to evaluate results.
-- [ ] Control teams, encounters, progression, randomness, and test order;
+- [ ] Control teams, encounters, progression, starting money, randomness, and test order;
 	consider a simple threshold baseline to justify fuzzy logic.
-- [ ] Compare outcomes, duration in turns, resources, and adjustments;
+- [ ] Compare outcomes, duration in turns, money and experience totals over time,
+	attribute values, and adjustments;
 	collect perceived challenge and fairness when participants are involved.
 - [ ] Do not use timestamps containing animations/menus as pure decision time,
 	or win rate alone as evidence of an improved experience.
+- [ ] Check economic and progression side effects against the baseline: money and
+	experience inflation, level pace, and item availability.
 - [ ] Define consent, privacy, and institutional ethics requirements before
 	collecting participant data; do not commit personal gameplay data.
 - [ ] Document architecture, formulas, rules, adopted dependencies, protocol,
@@ -235,11 +300,14 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 ## Delivery Order and Completion
 
 1. Consolidate Monitor and implement tested indicators.
-2. Implement fuzzy inference and configuration; validate through offline replay.
-3. Integrate the controller in observation mode without changing decisions.
-4. Implement the policy and one adapter; validate controlled active mode.
-5. Fix regressions, calibrate, and freeze the experimental configuration.
-6. Evaluate against the baseline and complete documentation and reproduction.
+2. Implement fuzzy inference reframed as player performance; validate it against
+   recorded outcomes through offline replay.
+3. Integrate the controller in observation mode without changing rewards or attributes.
+4. Implement the policy and the reward multiplier adapter; validate controlled active mode.
+5. Decide persistence, then implement temporary attribute modifiers; add persistent
+   ones only if justified and compatible with old saves.
+6. Fix regressions, calibrate, and freeze the experimental configuration.
+7. Evaluate against the baseline and complete documentation and reproduction.
 
 The project is complete when the full cycle works within the agreed scope,
 known failures have handling/tests, adjustments are explainable and bounded,

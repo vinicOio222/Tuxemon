@@ -1,7 +1,9 @@
-"""Battle-local DDA observation without adaptation.
+"""Battle-local DDA cycle: analyze decision snapshots and adapt rewards.
 
-This module provides a controller for observing DDA decision snapshots
-without applying any adjustments.
+The controller owns the adaptation cycle. Each decision snapshot is analyzed
+by the fuzzy machine, and the last performance estimate of a battle feeds the
+reward policy once the battle ends. Applying the multipliers is left to the
+reward system, which only receives their values.
 """
 
 from __future__ import annotations
@@ -12,9 +14,15 @@ from dataclasses import asdict
 from tuxemon.dda.fuzzy import MamdaniFuzzyMachine
 from tuxemon.dda.knowledge import DDASettings
 from tuxemon.dda.player_model import PlayerModel
+from tuxemon.dda.policy import (
+    RewardState,
+    performance_to_score,
+    record_battle,
+)
 from tuxemon.dda.telemetry import TelemetryRecorder
 from tuxemon.dda.types import (
     DDAAnalysisMode,
+    OutcomesType,
     SnapshotPhase,
     TelemetryEventType,
 )
@@ -22,20 +30,17 @@ from tuxemon.dda.types import (
 logger = logging.getLogger(__name__)
 
 
-class ObservationController:
+class DDAController:
     """Analyze the current decision snapshot at most once per turn.
 
-    This controller does not apply any adjustments; it only observes
-    and records the current decision snapshot.
-
     * Observations are emitted as `dda_analysis` events with the following fields:
-      - `mode`: Always `observation`.
+      - `mode`: Configured mode, `observation` or `active`.
       - `config_version`: DDA schema version used for inference.
       - `indicators`: Current combat indicators, or `None` if unavailable.
       - `memberships`: Fuzzy membership degrees, or empty when unavailable.
       - `activated_rules`: Names of activated rules, or empty when unavailable.
-      - `pressure`: Estimated relative pressure, or `None` when unavailable.
-      - `unavailable_reason`: Reason when indicators or pressure are unavailable.
+      - `performance`: Estimated player performance in [0, 1], or `None` when unavailable.
+      - `unavailable_reason`: Reason when indicators or performance are unavailable.
     """
 
     def __init__(
@@ -43,20 +48,58 @@ class ObservationController:
         settings: DDASettings,
         player_model: PlayerModel,
         recorder: TelemetryRecorder,
+        reward_state: RewardState | None = None,
     ) -> None:
         if (
             not settings.enabled
-            or settings.mode != DDAAnalysisMode.OBSERVATION
+            or settings.mode
+            not in (
+                DDAAnalysisMode.OBSERVATION,
+                DDAAnalysisMode.ACTIVE,
+            )
             or settings.fuzzy is None
         ):
             raise ValueError("Enabled observation settings are required.")
 
         self._machine = MamdaniFuzzyMachine.from_settings(settings.fuzzy)
         self._config_version = settings.version
+        self._mode = settings.mode
+        # Rewards adapt only in active mode; observation never changes them.
+        self._rewards = (
+            settings.rewards
+            if settings.mode == DDAAnalysisMode.ACTIVE
+            else None
+        )
+        self._reward_state = reward_state or RewardState()
+        self._battle_performance: float | None = None
         self._player_model = player_model
         self._recorder = recorder
         self._last_turn = 0
         self._closed = False
+
+    @property
+    def reward_state(self) -> RewardState:
+        """Multipliers and score history; neutral until the battle ends."""
+        return self._reward_state
+
+    def finish_battle(self, outcome: str) -> RewardState | None:
+        """Fold the battle's last decision performance into the reward history.
+
+        Returns the new state, or None when the battle does not adapt rewards.
+        Only completed wins and losses count, and each battle is counted once.
+        """
+        performance = self._battle_performance
+        self._battle_performance = None
+        if self._rewards is None or performance is None:
+            return None
+        if outcome not in (OutcomesType.WIN.value, OutcomesType.LOSS.value):
+            return None
+        self._reward_state = record_battle(
+            self._reward_state,
+            performance_to_score(performance),
+            self._rewards,
+        )
+        return self._reward_state
 
     def analyze(self, turn: int, snapshot_recorded: bool) -> None:
         """Analyze the current decision snapshot for the given turn."""
@@ -87,15 +130,17 @@ class ObservationController:
             )
         else:
             result = self._machine.evaluate(current.combat)
+            if result.performance is not None:
+                self._battle_performance = result.performance
 
             # Prepare the data for recording the DDA analysis result.
             data = {
-                "mode": DDAAnalysisMode.OBSERVATION,
+                "mode": self._mode.value,
                 "config_version": self._config_version,
                 "indicators": asdict(current.combat),
                 "memberships": result.memberships,
                 "activated_rules": list(result.activated_rules),
-                "pressure": result.pressure,
+                "performance": result.performance,
                 "unavailable_reason": result.unavailable_reason,
             }
             self._recorder.record(
@@ -103,20 +148,18 @@ class ObservationController:
                 turn,
                 data,
             )
-            logger.info(
-                "DDA analysis: %s", {**data, "mode": data["mode"].value}
-            )
+            logger.info("DDA analysis: %s", data)
             return
 
         # Record the reason for unavailability
         # when analysis could not be performed.
         data = {
-            "mode": DDAAnalysisMode.OBSERVATION,
+            "mode": self._mode.value,
             "config_version": self._config_version,
             "indicators": None,
             "memberships": {},
             "activated_rules": [],
-            "pressure": None,
+            "performance": None,
             "unavailable_reason": reason,
         }
         self._recorder.record(
@@ -124,7 +167,7 @@ class ObservationController:
             turn,
             data,
         )
-        logger.info("DDA analysis: %s", {**data, "mode": data["mode"].value})
+        logger.info("DDA analysis: %s", data)
 
     def close(self) -> None:
         self._closed = True

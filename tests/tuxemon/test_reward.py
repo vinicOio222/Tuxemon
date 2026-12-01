@@ -20,6 +20,7 @@ from tuxemon.combat.reward_system import (
 )
 from tuxemon.database.rules import config_monster
 from tuxemon.db import Acquisition, ExperienceMethod
+from tuxemon.dda.policy import RewardMultipliers
 from tuxemon.entity.npc import NPC
 from tuxemon.monster.stats import BasicStats
 from tuxemon.monster.status import MonsterStatusHandler
@@ -638,6 +639,31 @@ def test_award_rewards_multipliers_do_not_stack(setup_combat):
 
     base_money = int(loser.level * loser.money_modifier)
     assert rewards.prize == int(base_money * 3.0)
+
+
+def test_award_rewards_records_base_and_final_for_each_adjusted_value(
+    setup_combat,
+):
+    loser, winner, _, reward_system, _, _, _ = setup_combat
+    reward_system.calculator.multipliers = RewardMultipliers(
+        experience=2.0, money=3.0
+    )
+    base_money = int(loser.level * loser.money_modifier)
+
+    rewards = reward_system.award_rewards(loser)
+
+    by_kind = {adj.kind: adj for adj in rewards.adjustments}
+    money = by_kind["money"]
+    assert (money.base, money.multiplier, money.final) == (
+        base_money,
+        3.0,
+        rewards.prize,
+    )
+    experience = next(
+        adj for adj in rewards.adjustments if adj.recipient == winner.slug
+    )
+    assert experience.final == rewards.winners[0].experience
+    assert experience.multiplier == 2.0
 
 
 def test_award_rewards_player_owned_loser_pays_nothing(setup_combat):

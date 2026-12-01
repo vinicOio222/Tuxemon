@@ -80,6 +80,61 @@ def test_model_keeps_pre_reward_health_through_reward_snapshots(outcome):
     assert indicators.recent[0].combat.player_health == 0.6
 
 
+def test_model_refreshes_indicators_on_next_decision_after_rewards():
+    model = PlayerModel()
+
+    def observe(event_type, turn, data):
+        model.observe(TelemetryEvent(event_type, "test-battle", turn, data))
+
+    def monsters(player_hp, opponent_hp):
+        return [
+            {
+                "instance_id": "player-mon",
+                "owner_instance_id": "player",
+                "is_player": True,
+                "current_hp": player_hp,
+                "max_hp": 10,
+                "fainted": player_hp == 0,
+            },
+            {
+                "instance_id": "opponent-mon",
+                "owner_instance_id": "opponent",
+                "is_player": False,
+                "current_hp": opponent_hp,
+                "max_hp": 10,
+                "fainted": opponent_hp == 0,
+            },
+        ]
+
+    observe(TelemetryEventType.BATTLE_STARTED, 0, {})
+    observe(
+        TelemetryEventType.MONSTER_SNAPSHOT,
+        1,
+        {"snapshot_phase": "decision", "monsters": monsters(10, 10)},
+    )
+    observe(
+        TelemetryEventType.MONSTER_SNAPSHOT,
+        2,
+        {"snapshot_phase": "before_rewards", "monsters": monsters(6, 0)},
+    )
+    observe(
+        TelemetryEventType.MONSTER_SNAPSHOT,
+        2,
+        {"snapshot_phase": "after_rewards", "monsters": monsters(10, 0)},
+    )
+    observe(
+        TelemetryEventType.MONSTER_SNAPSHOT,
+        3,
+        {"snapshot_phase": "decision", "monsters": monsters(4, 0)},
+    )
+
+    current = model.get_indicators().current
+    assert current is not None
+    assert current.turns == 3
+    assert current.health_phase == "decision"
+    assert current.combat.player_health == 0.4
+
+
 def test_captured_monster_moving_to_player_team_is_not_an_error():
     model = PlayerModel()
     battle_id = "capture-battle"

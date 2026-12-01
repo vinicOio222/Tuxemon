@@ -13,6 +13,7 @@ from tuxemon.combat.experience_strategies import (
 )
 from tuxemon.combat.money_strategies import calculate_money, get_money_method
 from tuxemon.database.rules import config_monster
+from tuxemon.dda.policy import NEUTRAL_MULTIPLIERS
 from tuxemon.locale.locale import T
 from tuxemon.monster.stats import BasicStats
 
@@ -21,11 +22,29 @@ if TYPE_CHECKING:
 
     from tuxemon.combat.damage_tracker import DamageTracker
     from tuxemon.combat.money_strategies import MoneyMethod
+    from tuxemon.dda.policy import RewardMultipliers
     from tuxemon.entity.npc import NPC
     from tuxemon.monster.monster import Monster
     from tuxemon.session import Session
 
 logger = logging.getLogger(__name__)
+
+
+def scale_reward(value: int, multiplier: float) -> int:
+    """Scale a positive reward, keeping it at least 1 when it was positive."""
+    if value <= 0 or multiplier == 1.0:
+        return value
+    return max(1, round(value * multiplier))
+
+
+def scale_award(award: ExperienceAward, multiplier: float) -> ExperienceAward:
+    if multiplier == 1.0:
+        return award
+    return award._replace(
+        participant=scale_reward(award.participant, multiplier),
+        non_participant=scale_reward(award.non_participant, multiplier),
+        holder=scale_reward(award.holder, multiplier),
+    )
 
 
 @dataclass
@@ -39,6 +58,18 @@ class RewardDataEntry:
     """Techniques this specific monster learned by levelling up."""
 
 
+@dataclass(frozen=True)
+class RewardAdjustment:
+    """One reward value after the DDA multiplier, for telemetry."""
+
+    kind: str
+    """Either ``experience`` or ``money``."""
+    recipient: str
+    base: int
+    multiplier: float
+    final: int
+
+
 @dataclass
 class RewardData:
     winners: list[RewardDataEntry]
@@ -48,6 +79,8 @@ class RewardData:
     Use RewardDataEntry.moves when the learner needs to be identified."""
     update: bool
     prize: int
+    adjustments: list[RewardAdjustment] = field(default_factory=list)
+    """Every value that received a multiplier, in award order."""
 
 
 class RewardSystem:
@@ -56,10 +89,13 @@ class RewardSystem:
         session: Session,
         combat_type: CombatType,
         calculator: RewardCalculator,
+        multipliers: RewardMultipliers | None = None,
     ) -> None:
         self.session = session
         self.combat_type = combat_type
         self.calculator = calculator
+        if multipliers is not None:
+            self.calculator.multipliers = multipliers
 
     def apply_penalties(self, monster: Monster) -> None:
         """Applies defeat-related penalties to the specified monster."""
@@ -104,15 +140,35 @@ class RewardSystem:
 
                 rewards_data.update = True
 
+        rewards_data.adjustments = self.calculator.take_adjustments()
         return rewards_data
 
 
 class RewardCalculator:
     def __init__(self, damage_map: DamageTracker):
         self.damage_map = damage_map
+        self.multipliers: RewardMultipliers = NEUTRAL_MULTIPLIERS
+        self._adjustments: list[RewardAdjustment] = []
 
     def get_attackers(self, loser: Monster) -> set[Monster]:
         return self.damage_map.get_attackers(loser)
+
+    def take_adjustments(self) -> list[RewardAdjustment]:
+        """Return the adjustments recorded since the last call and reset them."""
+        adjustments, self._adjustments = self._adjustments, []
+        return adjustments
+
+    def _record_adjustment(
+        self, kind: str, recipient: str, base: int, final: int
+    ) -> None:
+        multiplier = (
+            self.multipliers.experience
+            if kind == "experience"
+            else self.multipliers.money
+        )
+        self._adjustments.append(
+            RewardAdjustment(kind, recipient, base, multiplier, final)
+        )
 
     def calculate_non_participant_rewards(
         self, loser: Monster, winners: set[Monster]
@@ -124,27 +180,38 @@ class RewardCalculator:
         owning party is credited, with the best payout any of its winners
         earned.
         """
-        awards: dict[NPC, ExperienceAward] = {}
+        awards: dict[NPC, tuple[ExperienceAward, ExperienceAward]] = {}
         for winner in winners:
             owner = winner.owner
             if owner is None:
                 continue
-            award = calculate_experience(loser, winner, self.damage_map)
+            base = calculate_experience(loser, winner, self.damage_map)
+            award = scale_award(base, self.multipliers.experience)
             previous = awards.get(owner)
-            if previous is None or (award.non_participant, award.holder) > (
-                previous.non_participant,
-                previous.holder,
+            if previous is None or (
+                award.non_participant,
+                award.holder,
+            ) > (
+                previous[1].non_participant,
+                previous[1].holder,
             ):
-                awards[owner] = award
+                awards[owner] = (base, award)
 
-        for owner, award in awards.items():
+        for owner, (base, award) in awards.items():
             non_participants = set(owner.party.alive) - winners
             for non_participant in non_participants:
-                non_participant.give_experience(
-                    award.holder
-                    if non_participant in award.holders
-                    else award.non_participant
+                is_holder = non_participant in award.holders
+                base_exp = base.holder if is_holder else base.non_participant
+                final_exp = (
+                    award.holder if is_holder else award.non_participant
                 )
+                self._record_adjustment(
+                    "experience",
+                    non_participant.slug,
+                    base_exp,
+                    final_exp,
+                )
+                non_participant.give_experience(final_exp)
 
     def calculate_prize(
         self,
@@ -155,7 +222,10 @@ class RewardCalculator:
         """
         Calculate the purse paid out for defeating the loser.
         """
-        return calculate_money(loser, participants, method)
+        base = calculate_money(loser, participants, method)
+        final = scale_reward(base, self.multipliers.money)
+        self._record_adjustment("money", "purse", base, final)
+        return final
 
     def calculate_winner_entry(
         self, loser: Monster, winner: Monster
@@ -163,9 +233,13 @@ class RewardCalculator:
         """
         Calculate rewards for a single winning monster against a defeated loser.
         """
-        award = calculate_experience(loser, winner, self.damage_map)
-        awarded_exp = (
-            award.holder if winner in award.holders else award.participant
+        base = calculate_experience(loser, winner, self.damage_map)
+        award = scale_award(base, self.multipliers.experience)
+        is_holder = winner in award.holders
+        base_exp = base.holder if is_holder else base.participant
+        awarded_exp = award.holder if is_holder else award.participant
+        self._record_adjustment(
+            "experience", winner.slug, base_exp, awarded_exp
         )
 
         calculate_tps(winner, loser)

@@ -108,8 +108,12 @@ class PlayerModel:
             return
 
         phase = event.data.get("snapshot_phase")
+        # Rewards can change max HP (level-ups), so the reward snapshots that
+        # follow a turn's pre-reward state keep those indicators until the next turn.
+        if phase in (SnapshotPhase.DECISION, SnapshotPhase.BEFORE_REWARDS):
+            self._combat_frozen = False
+
         if self._combat_frozen:
-            # Rewards are applied after combat; keep the pre-reward indicators.
             if self._current is not None:
                 self._current = replace(
                     self._current, turns=event.turn, health_phase=phase

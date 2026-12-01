@@ -16,9 +16,9 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class FuzzyResult:
-    """Pressure estimate and details that explain the inference."""
+    """Performance estimate and details that explain the inference."""
 
-    pressure: float | None
+    performance: float | None
     memberships: dict[str, float]
     activated_rules: tuple[str, ...]
     unavailable_reason: str | None = None
@@ -31,7 +31,7 @@ class FuzzyRule:
     name: str
     player: FuzzyTerms
     opponent: FuzzyTerms
-    pressure: FuzzyTerms
+    performance: FuzzyTerms
 
 
 def membership(term: FuzzyTerms, value: float) -> float:
@@ -45,7 +45,9 @@ def membership(term: FuzzyTerms, value: float) -> float:
         or not isfinite(value)
         or not 0.0 <= value <= 1.0
     ):
-        raise ValueError("Membership input must be finite and between 0 and 1.")
+        raise ValueError(
+            "Membership input must be finite and between 0 and 1."
+        )
 
     if term is FuzzyTerms.LOW:
         return max(0.0, 1.0 - 2.0 * value)
@@ -54,8 +56,22 @@ def membership(term: FuzzyTerms, value: float) -> float:
     return max(0.0, 2.0 * value - 1.0)
 
 
+def output_membership(term: FuzzyTerms, value: float) -> float:
+    """Return the defuzzification degree for a performance output term.
+
+    Low and high are full at the extremes and fall off by 0.2 around the
+    midpoint, so the centroid can reach the ends of the performance scale.
+    """
+
+    if term is FuzzyTerms.LOW:
+        return min(1.0, max(0.0, (0.4 - value) / 0.2))
+    if term is FuzzyTerms.MODERATE:
+        return max(0.0, 1.0 - abs(value - 0.5) / 0.2)
+    return min(1.0, max(0.0, (value - 0.6) / 0.2))
+
+
 class MamdaniFuzzyMachine:
-    """Estimate relative combat pressure without changing the battle."""
+    """Estimate player performance without changing the battle."""
 
     def __init__(
         self, rules: Iterable[FuzzyRule], centroid_steps: int
@@ -81,8 +97,10 @@ class MamdaniFuzzyMachine:
                 raise ValueError(f"Invalid player term: {rule.player!r}")
             if not isinstance(rule.opponent, FuzzyTerms):
                 raise ValueError(f"Invalid opponent term: {rule.opponent!r}")
-            if not isinstance(rule.pressure, FuzzyTerms):
-                raise ValueError(f"Invalid pressure term: {rule.pressure!r}")
+            if not isinstance(rule.performance, FuzzyTerms):
+                raise ValueError(
+                    f"Invalid performance term: {rule.performance!r}"
+                )
             rule_names.add(rule.name)
 
     @classmethod
@@ -94,7 +112,7 @@ class MamdaniFuzzyMachine:
                 name=rule.name,
                 player=rule.player,
                 opponent=rule.opponent,
-                pressure=rule.pressure,
+                performance=rule.performance,
             )
             for rule in settings.rules
         )
@@ -105,7 +123,7 @@ class MamdaniFuzzyMachine:
 
         if not isinstance(indicators, CombatIndicators):
             return FuzzyResult(
-                pressure=None,
+                performance=None,
                 memberships={},
                 activated_rules=(),
                 unavailable_reason="Combat indicators are missing or invalid.",
@@ -125,7 +143,7 @@ class MamdaniFuzzyMachine:
                 or not 0.0 <= value <= 1.0
             ):
                 return FuzzyResult(
-                    pressure=None,
+                    performance=None,
                     memberships={},
                     activated_rules=(),
                     unavailable_reason=(
@@ -141,7 +159,7 @@ class MamdaniFuzzyMachine:
         opponent_strength = (
             values["opponent_health"] + values["opponent_availability"]
         ) / 2.0
-        
+
         strengths = {
             "player": player_strength,
             "opponent": opponent_strength,
@@ -172,18 +190,18 @@ class MamdaniFuzzyMachine:
             )
             if activation > 0.0:
                 activated_rules.append(rule.name)
-                output_activations[rule.pressure] = max(
-                    output_activations[rule.pressure],
+                output_activations[rule.performance] = max(
+                    output_activations[rule.performance],
                     activation,
                 )
 
         # Store output activations as memberships for later reference.
         for term, activation in output_activations.items():
-            memberships[f"pressure.{term.value}"] = activation
+            memberships[f"performance.{term.value}"] = activation
 
         if not activated_rules:
             return FuzzyResult(
-                pressure=None,
+                performance=None,
                 memberships=memberships,
                 activated_rules=(),
                 unavailable_reason="No fuzzy rules were activated.",
@@ -195,7 +213,10 @@ class MamdaniFuzzyMachine:
         for step in range(self.centroid_steps + 1):
             output_value = step / self.centroid_steps
             degree = max(
-                min(output_activations[term], membership(term, output_value))
+                min(
+                    output_activations[term],
+                    output_membership(term, output_value),
+                )
                 for term in FuzzyTerms
             )
             numerator += output_value * degree
@@ -203,14 +224,14 @@ class MamdaniFuzzyMachine:
 
         if denominator == 0.0:
             return FuzzyResult(
-                pressure=None,
+                performance=None,
                 memberships=memberships,
                 activated_rules=tuple(activated_rules),
                 unavailable_reason="Aggregated output has zero membership.",
             )
 
         return FuzzyResult(
-            pressure=numerator / denominator,
+            performance=numerator / denominator,
             memberships=memberships,
             activated_rules=tuple(activated_rules),
         )
