@@ -144,7 +144,7 @@ class DDASettings(BaseModel):
     rewards: RewardSettings | None = None
 
     @model_validator(mode="after")
-    def check_fuzzy_rules(self) -> DDASettings:
+    def check_mode_requirements(self) -> DDASettings:
         if self.enabled and self.fuzzy is None:
             raise ValueError("Enabled DDA requires fuzzy rules.")
         if self.mode == DDAAnalysisMode.ACTIVE and self.rewards is None:

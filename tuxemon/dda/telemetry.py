@@ -40,14 +40,14 @@ logger = logging.getLogger(__name__)
 
 
 # Regular expressions for validating battle IDs and avoiding Windows device names.
-BATTLE_ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}")
-WINDOWS_DEVICE = re.compile(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", re.I)
+BATTLE_ID_PATTERN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}")
+WINDOWS_DEVICE_PATTERN = re.compile(r"CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]", re.I)
 
 
 def sanitize_battle_id(battle_id: str) -> str:
     """Sanitize and validate the given battle ID."""
-    if not BATTLE_ID.fullmatch(battle_id) or WINDOWS_DEVICE.fullmatch(
-        battle_id
+    if not BATTLE_ID_PATTERN.fullmatch(battle_id) or (
+        WINDOWS_DEVICE_PATTERN.fullmatch(battle_id)
     ):
         raise ValueError(f"Unsafe telemetry battle ID: {battle_id!r}")
     return battle_id
@@ -331,22 +331,27 @@ class TelemetryRecorder:
         return getattr(entity, "slug", getattr(entity, "name", None))
 
     @staticmethod
+    def _action_owner(user: Any) -> Any:
+        """Return the trainer owning an action user, or the user itself."""
+
+        owner = getattr(user, "owner", None)
+        return owner if owner is not None else user
+
+    @staticmethod
     def _user_owner_id(user: Any) -> str | None:
         """Return the trainer ID associated with an action user."""
 
-        owner = getattr(user, "owner", None)
-        if owner is not None:
-            return TelemetryRecorder._entity_id(owner)
-        return TelemetryRecorder._entity_id(user)
+        return TelemetryRecorder._entity_id(
+            TelemetryRecorder._action_owner(user)
+        )
 
     @staticmethod
     def _is_user_player(user: Any) -> bool | None:
         """Return the team identity associated with an action user."""
 
-        owner = getattr(user, "owner", None)
-        if owner is not None:
-            return getattr(owner, "is_player", None)
-        return getattr(user, "is_player", None)
+        return getattr(
+            TelemetryRecorder._action_owner(user), "is_player", None
+        )
 
     @staticmethod
     def _get_monster_data(monster: Monster) -> dict[str, Any]:

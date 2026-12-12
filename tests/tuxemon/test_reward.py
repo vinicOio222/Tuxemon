@@ -625,6 +625,38 @@ def test_award_rewards_benched_holder_does_not_boost_prize(setup_combat):
     assert rewards.prize == int(loser.level * loser.money_modifier)
 
 
+def test_trainer_purse_is_paid_for_each_defeated_monster(setup_combat):
+    """Trainer prize follows the per-defeat rule: each faint pays a purse."""
+    first, winner, damage_tracker, reward_system, _, _, _ = setup_combat
+    second = monster_mock(level=9, hp=0)
+    second.owner = first.owner
+    second.money_modifier = 1
+    second.held_item = None
+    _attacker(second, damage_tracker, winner.owner)
+
+    first_prize = reward_system.award_rewards(first).prize
+    second_prize = reward_system.award_rewards(second).prize
+
+    assert first_prize == int(first.level * first.money_modifier)
+    assert second_prize == int(second.level * second.money_modifier)
+    assert first_prize + second_prize > first_prize
+
+
+def test_experience_is_paid_for_each_defeated_monster(setup_combat):
+    """Each defeated enemy gives the winner its full experience again."""
+    first, winner, damage_tracker, reward_system, _, _, _ = setup_combat
+    second = monster_mock(level=first.level, hp=0)
+    second.owner = first.owner
+    second.held_item = None
+    _attacker(second, damage_tracker, winner.owner)
+
+    first_xp = reward_system.award_rewards(first).winners[0].experience
+    second_xp = reward_system.award_rewards(second).winners[0].experience
+
+    assert first_xp > 0
+    assert second_xp == first_xp
+
+
 def test_award_rewards_multipliers_do_not_stack(setup_combat):
     loser, winner, damage_tracker, reward_system, _, _, _ = setup_combat
     winner.held_item = DummyItem(ExperienceMethod.DEFAULT, 2.0)

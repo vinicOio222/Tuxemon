@@ -30,6 +30,7 @@ class RewardMultipliers:
     money: float = 1.0
 
 
+# Neutral multipliers with no effect on rewards
 NEUTRAL_MULTIPLIERS = RewardMultipliers()
 
 
@@ -54,52 +55,78 @@ def _clamp(value: float, low: float, high: float) -> float:
     return min(max(value, low), high)
 
 
-def next_multiplier(
+def _plan_multiplier(
     current: float,
     scores: tuple[float, ...],
     bounds: RewardBoundSettings,
     settings: RewardSettings,
-) -> float:
-    """Return the multiplier for the next battle.
-
-    A player who dominates (positive average score) gets smaller rewards, and
-    a struggling player gets larger ones. Errors inside the deadband keep the
-    current value, which provides hysteresis.
-    """
+) -> tuple[float, str]:
+    """Return the next multiplier and a description of how it was chosen."""
     if len(scores) < settings.min_battles:
-        return current
+        return (
+            current,
+            f"waiting for {settings.min_battles} completed battles, "
+            f"have {len(scores)}",
+        )
 
-    error = sum(scores) / len(scores)
-    if abs(error) <= settings.deadband:
-        return current
+    mean_score = sum(scores) / len(scores)
+    if abs(mean_score) <= settings.deadband:
+        return (
+            current,
+            f"mean score {mean_score:+.3f} inside deadband "
+            f"+/-{settings.deadband}",
+        )
 
+    # Determine how far the mean score is outside the deadband.
     excess = (
-        error - settings.deadband if error > 0 else error + settings.deadband
+        mean_score - settings.deadband
+        if mean_score > 0
+        else mean_score + settings.deadband
     )
     desired = _clamp(
         1.0 - settings.gain * excess, bounds.minimum, bounds.maximum
     )
     step = _clamp(desired - current, -settings.max_step, settings.max_step)
-    return round(_clamp(current + step, bounds.minimum, bounds.maximum), 4)
+    new = round(_clamp(current + step, bounds.minimum, bounds.maximum), 4)
+    return (
+        new,
+        f"mean score {mean_score:+.3f}, excess {excess:+.3f}, "
+        f"desired {desired:.4f}, step {step:+.4f} (max +/-{settings.max_step})",
+    )
 
 
 def record_battle(
     state: RewardState, score: float, settings: RewardSettings
 ) -> RewardState:
     """Add a completed battle's score and compute the next multipliers."""
+    # Keep only the most recent `window` scores.
     scores = (*state.scores, score)[-settings.window :]
     current = state.multipliers
-    return RewardState(
-        RewardMultipliers(
-            experience=next_multiplier(
-                current.experience, scores, settings.experience, settings
-            ),
-            money=next_multiplier(
-                current.money, scores, settings.money, settings
-            ),
-        ),
-        scores,
+
+    logger.info(
+        "DDA battle score %+.3f; history %s",
+        score,
+        [round(value, 3) for value in scores],
     )
+    experience, experience_reason = _plan_multiplier(
+        current.experience, scores, settings.experience, settings
+    )
+    money, money_reason = _plan_multiplier(
+        current.money, scores, settings.money, settings
+    )
+    logger.info(
+        "DDA experience multiplier %.4f -> %.4f: %s",
+        current.experience,
+        experience,
+        experience_reason,
+    )
+    logger.info(
+        "DDA money multiplier %.4f -> %.4f: %s",
+        current.money,
+        money,
+        money_reason,
+    )
+    return RewardState(RewardMultipliers(experience, money), scores)
 
 
 def dump_reward_state(state: RewardState) -> str:

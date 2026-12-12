@@ -109,7 +109,7 @@ class RewardSystem:
     ) -> RewardData:
         """Calculate and distribute rewards to winners."""
         if winners is None:
-            winners = self.calculator.get_attackers(loser)
+            winners = self.calculator.damage_map.get_attackers(loser)
 
         rewards_data = RewardData([], [], [], False, 0)
 
@@ -119,8 +119,9 @@ class RewardSystem:
         # Handle non-participants
         self.calculator.calculate_non_participant_rewards(loser, winners)
 
-        # The purse is calculated exactly once per defeat. How the
-        # participants affect it is up to the campaign's money method.
+        # Trainer purse rule: it is paid for each defeated enemy monster,
+        # so a trainer with three monsters pays three purses in total.
+        # The participants only affect the amount, via the money method.
         if self.combat_type == CombatType.TRAINER:
             rewards_data.prize = self.calculator.calculate_prize(
                 loser, winners, get_money_method(self.session)
@@ -149,9 +150,6 @@ class RewardCalculator:
         self.damage_map = damage_map
         self.multipliers: RewardMultipliers = NEUTRAL_MULTIPLIERS
         self._adjustments: list[RewardAdjustment] = []
-
-    def get_attackers(self, loser: Monster) -> set[Monster]:
-        return self.damage_map.get_attackers(loser)
 
     def take_adjustments(self) -> list[RewardAdjustment]:
         """Return the adjustments recorded since the last call and reset them."""

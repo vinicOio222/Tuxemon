@@ -10,9 +10,9 @@ from tuxemon.dda.policy import (
     NEUTRAL_MULTIPLIERS,
     RewardMultipliers,
     RewardState,
+    _plan_multiplier,
     dump_reward_state,
     load_reward_state,
-    next_multiplier,
     performance_to_score,
     record_battle,
 )
@@ -50,27 +50,27 @@ def test_dominant_performance_lowers_rewards() -> None:
     settings = make_settings()
     dominant = performance_to_score(0.9)
 
-    assert next_multiplier(1.0, (dominant,) * 3, bounds, settings) < 1.0
+    assert _plan_multiplier(1.0, (dominant,) * 3, bounds, settings)[0] < 1.0
 
 
 def test_holds_until_enough_battles_and_inside_deadband() -> None:
     bounds = make_settings().experience
     settings = make_settings()
-    assert next_multiplier(1.0, (0.9, 0.9), bounds, settings) == 1.0
-    assert next_multiplier(1.0, (0.1, 0.1, 0.1), bounds, settings) == 1.0
+    assert _plan_multiplier(1.0, (0.9, 0.9), bounds, settings)[0] == 1.0
+    assert _plan_multiplier(1.0, (0.1, 0.1, 0.1), bounds, settings)[0] == 1.0
 
 
 def test_dominant_player_gets_smaller_rewards_with_limited_step() -> None:
     settings = make_settings()
     bounds = settings.experience
-    result = next_multiplier(1.0, (0.9, 0.9, 0.9), bounds, settings)
+    result = _plan_multiplier(1.0, (0.9, 0.9, 0.9), bounds, settings)[0]
     assert result == pytest.approx(0.95)
 
 
 def test_struggling_player_gets_larger_rewards_clamped_to_bounds() -> None:
     settings = make_settings(max_step=0.5)
     bounds = RewardBoundSettings(minimum=0.8, maximum=1.1)
-    result = next_multiplier(1.0, (-1.0, -1.0, -1.0), bounds, settings)
+    result = _plan_multiplier(1.0, (-1.0, -1.0, -1.0), bounds, settings)[0]
     assert result == 1.1
 
 

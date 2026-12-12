@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 from math import isfinite
@@ -12,6 +13,8 @@ from tuxemon.dda.types import FuzzyTerms
 
 if TYPE_CHECKING:
     from tuxemon.dda.knowledge import FuzzySettings
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -34,17 +37,23 @@ class FuzzyRule:
     performance: FuzzyTerms
 
 
+def is_unit_value(value: float) -> bool:
+    """Return True for a finite real number in [0, 1]; bools are rejected."""
+
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and isfinite(value)
+        and 0.0 <= value <= 1.0
+    )
+
+
 def membership(term: FuzzyTerms, value: float) -> float:
     """Return a low, moderate, or high membership degree for [0, 1]."""
 
     if not isinstance(term, FuzzyTerms):
         raise ValueError(f"Unknown fuzzy term: {term!r}")
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, (int, float))
-        or not isfinite(value)
-        or not 0.0 <= value <= 1.0
-    ):
+    if not is_unit_value(value):
         raise ValueError(
             "Membership input must be finite and between 0 and 1."
         )
@@ -71,7 +80,17 @@ def output_membership(term: FuzzyTerms, value: float) -> float:
 
 
 class MamdaniFuzzyMachine:
-    """Estimate player performance without changing the battle."""
+    """Estimate player performance without changing the battle.
+
+    The machine uses the Mamdani fuzzy inference method to estimate the player's
+    performance based on the provided combat indicators and the configured rules.
+    
+    The inference flow follows the Mamdani method:
+      1. **Fuzzification**: Convert crisp input values into fuzzy membership degrees.
+      2. **Rule evaluation**: Apply the fuzzy rules to compute the output fuzzy sets.
+      3. **Aggregation**: Combine the output fuzzy sets from all rules.
+      4. **Defuzzification**: Compute a crisp performance estimate from the aggregated fuzzy set.
+    """
 
     def __init__(
         self, rules: Iterable[FuzzyRule], centroid_steps: int
@@ -118,6 +137,72 @@ class MamdaniFuzzyMachine:
         )
         return cls(rules, centroid_steps=settings.centroid_steps)
 
+    @staticmethod
+    def fuzzify(strength: float) -> dict[FuzzyTerms, float]:
+        """Return the low, moderate, and high membership degrees of a strength."""
+
+        return {term: membership(term, strength) for term in FuzzyTerms}
+
+    def evaluate_rules(
+        self, strength_memberships: dict[str, dict[FuzzyTerms, float]]
+    ) -> tuple[dict[FuzzyTerms, float], list[str]]:
+        """Return one activation per output term and the names of fired rules.
+
+        Each rule's antecedents are combined with min (fuzzy AND). Rules that
+        share an output term are combined with max.
+        """
+
+        activations = {term: 0.0 for term in FuzzyTerms}
+        fired: list[str] = []
+        for rule in self.rules:
+            activation = min(
+                strength_memberships["player"][rule.player],
+                strength_memberships["opponent"][rule.opponent],
+            )
+            if activation > 0.0:
+                fired.append(rule.name)
+                activations[rule.performance] = max(
+                    activations[rule.performance], activation
+                )
+        return activations, fired
+
+    @staticmethod
+    def aggregate(
+        activations: dict[FuzzyTerms, float], output_value: float
+    ) -> float:
+        """Return the aggregated output degree at output_value.
+
+        Each activation clips its output set (min implication), and the clipped
+        sets are combined with max.
+        """
+
+        return max(
+            min(activations[term], output_membership(term, output_value))
+            for term in FuzzyTerms
+        )
+
+    def defuzzify(self, activations: dict[FuzzyTerms, float]) -> float | None:
+        """Return the centroid of the aggregated output, sampled at steps + 1 points.
+
+        Returns None when the aggregated output has zero membership everywhere.
+        """
+        # Compute the centroid of the aggregated
+        # output by sampling at discrete points.
+        steps = self.centroid_steps
+        numerator = 0.0
+        denominator = 0.0
+        
+        # Sample the aggregated output at discrete points and accumulate
+        # the weighted sum (numerator) and total degree (denominator).
+        for step in range(steps + 1):
+            output_value = step / steps
+            degree = self.aggregate(activations, output_value)
+            numerator += output_value * degree
+            denominator += degree
+        if denominator == 0.0:
+            return None
+        return numerator / denominator
+
     def evaluate(self, indicators: CombatIndicators) -> FuzzyResult:
         """Fuzzify, apply configured rules, aggregate, and defuzzify."""
 
@@ -135,13 +220,11 @@ class MamdaniFuzzyMachine:
             "opponent_health": indicators.opponent_health,
             "opponent_availability": indicators.opponent_availability,
         }
+        
+        # Validate that all indicator values
+        # are within the expected range [0, 1].
         for name, value in values.items():
-            if (
-                isinstance(value, bool)
-                or not isinstance(value, (int, float))
-                or not isfinite(value)
-                or not 0.0 <= value <= 1.0
-            ):
+            if not is_unit_value(value):
                 return FuzzyResult(
                     performance=None,
                     memberships={},
@@ -160,44 +243,34 @@ class MamdaniFuzzyMachine:
             values["opponent_health"] + values["opponent_availability"]
         ) / 2.0
 
-        strengths = {
-            "player": player_strength,
-            "opponent": opponent_strength,
-        }
-
-        # Fuzzify individual indicators and store memberships.
+        # Fuzzification: degrees for each indicator and each side's strength.
         memberships: dict[str, float] = {}
         for name, value in values.items():
             for term in FuzzyTerms:
                 memberships[f"{name}.{term.value}"] = membership(term, value)
-
-        # Fuzzify combined strength indicators and store memberships.
-        strength_memberships: dict[str, dict[FuzzyTerms, float]] = {}
-        for side, strength in strengths.items():
-            strength_memberships[side] = {}
-            for term in FuzzyTerms:
-                degree = membership(term, strength)
-                strength_memberships[side][term] = degree
+        strength_memberships = {
+            "player": self.fuzzify(player_strength),
+            "opponent": self.fuzzify(opponent_strength),
+        }
+        for side, degrees in strength_memberships.items():
+            for term, degree in degrees.items():
                 memberships[f"{side}_strength.{term.value}"] = degree
 
-        # Apply fuzzy rules to determine output activations.
-        output_activations = {term: 0.0 for term in FuzzyTerms}
-        activated_rules: list[str] = []
-        for rule in self.rules:
-            activation = min(
-                strength_memberships["player"][rule.player],
-                strength_memberships["opponent"][rule.opponent],
-            )
-            if activation > 0.0:
-                activated_rules.append(rule.name)
-                output_activations[rule.performance] = max(
-                    output_activations[rule.performance],
-                    activation,
-                )
-
-        # Store output activations as memberships for later reference.
+        # Rule evaluation: one activation per performance term.
+        output_activations, activated_rules = self.evaluate_rules(
+            strength_memberships
+        )
         for term, activation in output_activations.items():
             memberships[f"performance.{term.value}"] = activation
+
+        logger.info(
+            "Fuzzy rules fired: %s; output activations: %s",
+            activated_rules or "none",
+            {
+                term.value: round(activation, 3)
+                for term, activation in output_activations.items()
+            },
+        )
 
         if not activated_rules:
             return FuzzyResult(
@@ -207,22 +280,9 @@ class MamdaniFuzzyMachine:
                 unavailable_reason="No fuzzy rules were activated.",
             )
 
-        # Mamdani min implication, max aggregation, and sampled centroid.
-        numerator = 0.0
-        denominator = 0.0
-        for step in range(self.centroid_steps + 1):
-            output_value = step / self.centroid_steps
-            degree = max(
-                min(
-                    output_activations[term],
-                    output_membership(term, output_value),
-                )
-                for term in FuzzyTerms
-            )
-            numerator += output_value * degree
-            denominator += degree
-
-        if denominator == 0.0:
+        # Aggregation and defuzzification (sampled centroid).
+        performance = self.defuzzify(output_activations)
+        if performance is None:
             return FuzzyResult(
                 performance=None,
                 memberships=memberships,
@@ -230,8 +290,14 @@ class MamdaniFuzzyMachine:
                 unavailable_reason="Aggregated output has zero membership.",
             )
 
+        logger.info(
+            "Fuzzy performance: %.4f (player strength %.3f, opponent strength %.3f)",
+            performance,
+            player_strength,
+            opponent_strength,
+        )
         return FuzzyResult(
-            performance=numerator / denominator,
+            performance=performance,
             memberships=memberships,
             activated_rules=tuple(activated_rules),
         )

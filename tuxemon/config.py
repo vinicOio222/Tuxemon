@@ -563,6 +563,9 @@ class InputConfig:
         self.reload_input_map()
 
 
+DDA_LOGGER_NAME = "tuxemon.dda"
+
+
 class LoggingConfig:
     """Reactive logging configuration wrapper."""
 
@@ -631,12 +634,45 @@ class LoggingConfig:
             if self.log_to_file:
                 self._setup_file_logging(logger, formatter, log_level)
 
+        self._configure_dda_logging()
+
         # A root handler stops Python from printing unformatted warnings
         # (lastResort) and from installing basicConfig for other modules.
         if "all" not in self.loggers:
             logging.getLogger().addHandler(logging.NullHandler())
 
         logging.getLogger("orthographic").setLevel(logging.ERROR)
+
+    def _configure_dda_logging(self) -> None:
+        """Show DDA decisions at INFO even when the global level is higher.
+
+        When the root stdout handler already prints INFO, records propagate
+        there and no extra handler is added, so each line is printed once.
+        """
+        formatter = Formatter(
+            "[%(asctime)s] %(name)s - %(levelname)s - %(message)s"
+        )
+        root_prints_info = any(
+            isinstance(h, StreamHandler)
+            and getattr(h, "stream", None) is sys.stdout
+            and h.level <= logging.INFO
+            for h in logging.getLogger().handlers
+        )
+        logger = logging.getLogger(DDA_LOGGER_NAME)
+        logger.setLevel(logging.INFO)
+        if root_prints_info:
+            return
+        if not any(
+            isinstance(h, StreamHandler)
+            and getattr(h, "stream", None) is sys.stdout
+            for h in logger.handlers
+        ):
+            stream = StreamHandler(sys.stdout)
+            stream.setLevel(logging.INFO)
+            stream.setFormatter(formatter)
+            logger.addHandler(stream)
+        if self.log_to_file:
+            self._setup_file_logging(logger, formatter, logging.INFO)
 
     def _setup_file_logging(
         self, logger: Logger, formatter: Formatter, log_level: int

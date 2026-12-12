@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict
+from typing import Any
 
 from tuxemon.dda.fuzzy import MamdaniFuzzyMachine
 from tuxemon.dda.knowledge import DDASettings
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 class DDAController:
     """Analyze the current decision snapshot at most once per turn.
 
-    * Observations are emitted as `dda_analysis` events with the following fields:
+    Observations are emitted as `dda_analysis` events with the following fields:
       - `mode`: Configured mode, `observation` or `active`.
       - `config_version`: DDA schema version used for inference.
       - `indicators`: Current combat indicators, or `None` if unavailable.
@@ -113,60 +114,56 @@ class DDAController:
         indicators = self._player_model.get_indicators()
         current = indicators.current
 
-        # Determine the reason for unavailability if any.
+        if current is not None and snapshot_recorded:
+            if (
+                current.battle_id != self._recorder.battle_id
+                or current.turns != turn
+                or current.health_phase != SnapshotPhase.DECISION
+            ):
+                reason = "Decision indicators are stale or belong to another battle."
+            else:
+                result = self._machine.evaluate(current.combat)
+                if result.performance is not None:
+                    self._battle_performance = result.performance
+                self._record_analysis(
+                    turn,
+                    indicators=asdict(current.combat),
+                    memberships=result.memberships,
+                    activated_rules=list(result.activated_rules),
+                    performance=result.performance,
+                    unavailable_reason=result.unavailable_reason,
+                )
+                return
+
+        # Analysis could not run: explain why.
         if not snapshot_recorded:
             reason = "Decision snapshot recording failed."
         elif current is None:
             reason = (
                 indicators.unavailable_reason or "Decision indicators missing."
             )
-        elif (
-            current.battle_id != self._recorder.battle_id
-            or current.turns != turn
-            or current.health_phase != SnapshotPhase.DECISION
-        ):
-            reason = (
-                "Decision indicators are stale or belong to another battle."
-            )
-        else:
-            result = self._machine.evaluate(current.combat)
-            if result.performance is not None:
-                self._battle_performance = result.performance
+        self._record_analysis(turn, unavailable_reason=reason)
 
-            # Prepare the data for recording the DDA analysis result.
-            data = {
-                "mode": self._mode.value,
-                "config_version": self._config_version,
-                "indicators": asdict(current.combat),
-                "memberships": result.memberships,
-                "activated_rules": list(result.activated_rules),
-                "performance": result.performance,
-                "unavailable_reason": result.unavailable_reason,
-            }
-            self._recorder.record(
-                TelemetryEventType.DDA_ANALYSIS,
-                turn,
-                data,
-            )
-            logger.info("DDA analysis: %s", data)
-            return
-
-        # Record the reason for unavailability
-        # when analysis could not be performed.
+    def _record_analysis(
+        self,
+        turn: int,
+        *,
+        indicators: dict[str, Any] | None = None,
+        memberships: dict[str, float] | None = None,
+        activated_rules: list[str] | None = None,
+        performance: float | None = None,
+        unavailable_reason: str | None = None,
+    ) -> None:
         data = {
             "mode": self._mode.value,
             "config_version": self._config_version,
-            "indicators": None,
-            "memberships": {},
-            "activated_rules": [],
-            "performance": None,
-            "unavailable_reason": reason,
+            "indicators": indicators,
+            "memberships": memberships or {},
+            "activated_rules": activated_rules or [],
+            "performance": performance,
+            "unavailable_reason": unavailable_reason,
         }
-        self._recorder.record(
-            TelemetryEventType.DDA_ANALYSIS,
-            turn,
-            data,
-        )
+        self._recorder.record(TelemetryEventType.DDA_ANALYSIS, turn, data)
         logger.info("DDA analysis: %s", data)
 
     def close(self) -> None:

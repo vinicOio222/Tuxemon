@@ -6,16 +6,16 @@ mode: active
 # Defines the minimum and maximum multipliers for experience and money rewards based on player performance
 rewards:
   experience:
-    minimum: 0.8
+    minimum: 0.3
     maximum: 1.2
   money:
-    minimum: 0.8
+    minimum: 0.5
     maximum: 1.2
   window: 5
   min_battles: 3
   deadband: 0.05
-  gain: 1.0
-  max_step: 0.10
+  gain: 2.0
+  max_step: 0.25
 
 # Fuzzy logic configuration for dynamic difficulty adjustment
 # Defines the rules for evaluating player performance based on player and opponent levels

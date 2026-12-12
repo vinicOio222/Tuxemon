@@ -112,7 +112,7 @@ failures that do not change combat logic or prevent the battle from continuing.
 	HP of baseline members, retaining newly fainted members in the denominator.
 - [x] Calculate availability: initially fit members still fit /
 	initially fit members.
-- [ ] Consider level advantage later; level does not represent overall strength,
+- [ ] (Deferred, not in v1) Consider level advantage later; level does not represent overall strength,
 	and a normalization must be justified before including it.
 - [x] Handle empty teams, zero maximum HP, missing data, unknown owners,
 	duplicate IDs, and inconsistent values without NaN or misleading inference.
@@ -185,15 +185,15 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 - [ ] Extend dda.yaml with modes, inputs, rules, adjustment bounds (reward
 	multipliers and attribute modifier limits), intervals, and eligible trainer
 	battles.
-- [ ] Separate immutable configuration from battle state and recent history.
-- [ ] Bound the history window and define resets between battles/sessions.
-- [ ] Record the configuration version used in each experiment.
-- [ ] Reject invalid rules/references and use disabled or observation mode
+- [x] Separate immutable configuration from battle state and recent history.
+- [x] Bound the history window and define resets between battles/sessions.
+- [x] Record the configuration version used in each experiment.
+- [x] Reject invalid rules/references and use disabled or observation mode
 	on failure, with clear diagnostics.
 - [ ] Test incomplete YAML, inverted bounds, unknown versions, and isolation
 	between two battles.
 - [ ] Decide whether performance history and adjustment state must persist in
-	saves. This decision gates persistent attribute changes (section 7). Do not
+	saves. Rewards: decided and persisted (`dda_reward_state`); attributes: open. This decision gates persistent attribute changes (section 7). Do not
 	change the save format without a requirement and compatibility tests for old
 	saves.
 
@@ -319,7 +319,7 @@ hypothesis to test, not a guaranteed outcome of using fuzzy logic/MAPE-K.
 With the project environment and test dependencies installed:
 
 ```powershell
-& .\.venv\Scripts\python.exe -m pytest -o addopts='' -q tests/tuxemon/test_telemetry.py
+& .\venv\Scripts\python.exe -m pytest -o addopts='' -q tests/tuxemon/test_telemetry.py
 ```
 
 Also run focused tests for each new module and the checks required by the
