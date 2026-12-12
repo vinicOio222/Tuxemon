@@ -23,7 +23,10 @@ if TYPE_CHECKING:
 # --------------------------------------------------
 DDA_CAMPAIGN_VARIABLE: str = "dda_campaign"
 DDA_VARIABLE: str = "dda_enabled"
+DDA_REWARD_STATE_VARIABLE: str = "dda_reward_state"
+
 TELEMETRY_SCHEMA_VERSION: str = "0.2.0"
+STATE_VERSION: int = 1
 
 
 # Enums
@@ -47,6 +50,7 @@ class TelemetryEventType(BaseEnum):
     BATTLE_ENDED = "battle_ended"
     BATTLE_STARTED = "battle_started"
     DDA_ANALYSIS = "dda_analysis"
+    DDA_APPLIED = "dda_applied"
     MONSTER_SNAPSHOT = "monster_snapshot"
     SWITCH = "switch"
 
@@ -64,7 +68,7 @@ class ActionType(BaseEnum):
     STATUS = "status"
     TECHNIQUE = "technique"
     UNKNOWN = "unknown"
-    
+
 
 class FuzzyTerms(BaseEnum):
     LOW = "low"
@@ -73,6 +77,7 @@ class FuzzyTerms(BaseEnum):
 
 
 class DDAAnalysisMode(BaseEnum):
+    ACTIVE = "active"
     OBSERVATION = "observation"
     DISABLED = "disabled"
 

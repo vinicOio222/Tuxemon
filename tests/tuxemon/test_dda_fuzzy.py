@@ -17,57 +17,57 @@ def fuzzy_settings() -> FuzzySettings:
                 name="player_low_opponent_low",
                 player=FuzzyTerms.LOW,
                 opponent=FuzzyTerms.LOW,
-                pressure=FuzzyTerms.MODERATE,
+                performance=FuzzyTerms.MODERATE,
             ),
             FuzzyRuleSettings(
                 name="player_low_opponent_moderate",
                 player=FuzzyTerms.LOW,
                 opponent=FuzzyTerms.MODERATE,
-                pressure=FuzzyTerms.HIGH,
+                performance=FuzzyTerms.LOW,
             ),
             FuzzyRuleSettings(
                 name="player_low_opponent_high",
                 player=FuzzyTerms.LOW,
                 opponent=FuzzyTerms.HIGH,
-                pressure=FuzzyTerms.HIGH,
+                performance=FuzzyTerms.LOW,
             ),
             FuzzyRuleSettings(
                 name="player_moderate_opponent_low",
                 player=FuzzyTerms.MODERATE,
                 opponent=FuzzyTerms.LOW,
-                pressure=FuzzyTerms.LOW,
+                performance=FuzzyTerms.HIGH,
             ),
             FuzzyRuleSettings(
                 name="player_moderate_opponent_moderate",
                 player=FuzzyTerms.MODERATE,
                 opponent=FuzzyTerms.MODERATE,
-                pressure=FuzzyTerms.MODERATE,
+                performance=FuzzyTerms.MODERATE,
             ),
             FuzzyRuleSettings(
                 name="player_moderate_opponent_high",
                 player=FuzzyTerms.MODERATE,
                 opponent=FuzzyTerms.HIGH,
-                pressure=FuzzyTerms.HIGH,
+                performance=FuzzyTerms.LOW,
             ),
             FuzzyRuleSettings(
                 name="player_high_opponent_low",
                 player=FuzzyTerms.HIGH,
                 opponent=FuzzyTerms.LOW,
-                pressure=FuzzyTerms.LOW,
+                performance=FuzzyTerms.HIGH,
             ),
             FuzzyRuleSettings(
                 name="player_high_opponent_moderate",
                 player=FuzzyTerms.HIGH,
                 opponent=FuzzyTerms.MODERATE,
-                pressure=FuzzyTerms.LOW,
+                performance=FuzzyTerms.HIGH,
             ),
             FuzzyRuleSettings(
                 name="both_high",
                 player=FuzzyTerms.HIGH,
                 opponent=FuzzyTerms.HIGH,
-                pressure=FuzzyTerms.MODERATE,
+                performance=FuzzyTerms.MODERATE,
             ),
-        ]
+        ],
     )
 
 
@@ -76,15 +76,9 @@ def fuzzy_settings() -> FuzzySettings:
     [
         pytest.param(FuzzyTerms.LOW, 0.0, 1.0, id="low_at_zero"),
         pytest.param(FuzzyTerms.LOW, 0.5, 0.0, id="low_at_half"),
-        pytest.param(
-            FuzzyTerms.MODERATE, 0.0, 0.0, id="moderate_at_zero"
-        ),
-        pytest.param(
-            FuzzyTerms.MODERATE, 0.5, 1.0, id="moderate_at_half"
-        ),
-        pytest.param(
-            FuzzyTerms.MODERATE, 1.0, 0.0, id="moderate_at_one"
-        ),
+        pytest.param(FuzzyTerms.MODERATE, 0.0, 0.0, id="moderate_at_zero"),
+        pytest.param(FuzzyTerms.MODERATE, 0.5, 1.0, id="moderate_at_half"),
+        pytest.param(FuzzyTerms.MODERATE, 1.0, 0.0, id="moderate_at_one"),
         pytest.param(FuzzyTerms.HIGH, 0.5, 0.0, id="high_at_half"),
         pytest.param(FuzzyTerms.HIGH, 1.0, 1.0, id="high_at_one"),
     ],
@@ -115,9 +109,9 @@ def test_machine_uses_validated_settings_rules(
 
     result = machine.evaluate(CombatIndicators(0.2, 0.8, 0.2, 0.8))
 
-    assert result.pressure is not None
-    assert isfinite(result.pressure)
-    assert 0.5 < result.pressure <= 1.0
+    assert result.performance is not None
+    assert isfinite(result.performance)
+    assert 0.0 <= result.performance < 0.5
     assert "player_low_opponent_high" in result.activated_rules
     assert all(
         isfinite(degree) and 0.0 <= degree <= 1.0
@@ -159,21 +153,17 @@ def test_fuzzy_settings_reject_out_of_range_centroid_steps(
         FuzzySettings.model_validate(settings_data)
 
 
-def test_pressure_trends_reverse_with_team_advantage(
+def test_performance_follows_team_advantage(
     fuzzy_settings: FuzzySettings,
 ) -> None:
     machine = MamdaniFuzzyMachine.from_settings(fuzzy_settings)
-    player_advantage = machine.evaluate(
-        CombatIndicators(0.9, 0.1, 0.9, 0.1)
-    )
-    opponent_advantage = machine.evaluate(
-        CombatIndicators(0.1, 0.9, 0.1, 0.9)
-    )
+    player_advantage = machine.evaluate(CombatIndicators(0.9, 0.1, 0.9, 0.1))
+    opponent_advantage = machine.evaluate(CombatIndicators(0.1, 0.9, 0.1, 0.9))
 
-    assert player_advantage.pressure is not None
-    assert opponent_advantage.pressure is not None
-    assert player_advantage.pressure < 0.5
-    assert opponent_advantage.pressure > 0.5
+    assert player_advantage.performance is not None
+    assert opponent_advantage.performance is not None
+    assert player_advantage.performance > 0.5
+    assert opponent_advantage.performance < 0.5
 
 
 @pytest.mark.parametrize(
@@ -183,7 +173,7 @@ def test_pressure_trends_reverse_with_team_advantage(
         pytest.param(0.9, id="both_healthy"),
     ],
 )
-def test_balanced_teams_produce_moderate_pressure(
+def test_balanced_teams_produce_moderate_performance(
     fuzzy_settings: FuzzySettings, resource_level: float
 ) -> None:
     result = MamdaniFuzzyMachine.from_settings(fuzzy_settings).evaluate(
@@ -195,7 +185,35 @@ def test_balanced_teams_produce_moderate_pressure(
         )
     )
 
-    assert result.pressure == pytest.approx(0.5, abs=0.02)
+    assert result.performance == pytest.approx(0.5, abs=0.02)
+
+
+def test_dominant_and_outmatched_teams_reach_performance_extremes(
+    fuzzy_settings: FuzzySettings,
+) -> None:
+    machine = MamdaniFuzzyMachine.from_settings(fuzzy_settings)
+
+    dominant = machine.evaluate(
+        CombatIndicators(
+            player_health=1.0,
+            opponent_health=0.0,
+            player_availability=1.0,
+            opponent_availability=0.0,
+        )
+    )
+    outmatched = machine.evaluate(
+        CombatIndicators(
+            player_health=0.0,
+            opponent_health=1.0,
+            player_availability=0.0,
+            opponent_availability=1.0,
+        )
+    )
+
+    assert dominant.performance is not None
+    assert outmatched.performance is not None
+    assert dominant.performance > 0.8
+    assert outmatched.performance < 0.2
 
 
 def test_no_activated_rule_returns_unavailable() -> None:
@@ -210,11 +228,9 @@ def test_no_activated_rule_returns_unavailable() -> None:
         ),
         centroid_steps=100,
     )
-    result = machine.evaluate(
-        CombatIndicators(0.0, 1.0, 0.0, 1.0)
-    )
+    result = machine.evaluate(CombatIndicators(0.0, 1.0, 0.0, 1.0))
 
-    assert result.pressure is None
+    assert result.performance is None
     assert result.activated_rules == ()
     assert result.unavailable_reason == "No fuzzy rules were activated."
 
@@ -225,7 +241,7 @@ def test_invalid_indicators_are_rejected(
     result = MamdaniFuzzyMachine.from_settings(fuzzy_settings).evaluate(
         CombatIndicators(float("nan"), 0.5, 0.5, 0.5)
     )
-    assert result.pressure is None
+    assert result.performance is None
     assert result.unavailable_reason is not None
 
 

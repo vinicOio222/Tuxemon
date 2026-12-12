@@ -20,6 +20,7 @@ from tuxemon.combat.reward_system import (
 )
 from tuxemon.database.rules import config_monster
 from tuxemon.db import Acquisition, ExperienceMethod
+from tuxemon.dda.policy import RewardMultipliers
 from tuxemon.entity.npc import NPC
 from tuxemon.monster.stats import BasicStats
 from tuxemon.monster.status import MonsterStatusHandler
@@ -624,6 +625,38 @@ def test_award_rewards_benched_holder_does_not_boost_prize(setup_combat):
     assert rewards.prize == int(loser.level * loser.money_modifier)
 
 
+def test_trainer_purse_is_paid_for_each_defeated_monster(setup_combat):
+    """Trainer prize follows the per-defeat rule: each faint pays a purse."""
+    first, winner, damage_tracker, reward_system, _, _, _ = setup_combat
+    second = monster_mock(level=9, hp=0)
+    second.owner = first.owner
+    second.money_modifier = 1
+    second.held_item = None
+    _attacker(second, damage_tracker, winner.owner)
+
+    first_prize = reward_system.award_rewards(first).prize
+    second_prize = reward_system.award_rewards(second).prize
+
+    assert first_prize == int(first.level * first.money_modifier)
+    assert second_prize == int(second.level * second.money_modifier)
+    assert first_prize + second_prize > first_prize
+
+
+def test_experience_is_paid_for_each_defeated_monster(setup_combat):
+    """Each defeated enemy gives the winner its full experience again."""
+    first, winner, damage_tracker, reward_system, _, _, _ = setup_combat
+    second = monster_mock(level=first.level, hp=0)
+    second.owner = first.owner
+    second.held_item = None
+    _attacker(second, damage_tracker, winner.owner)
+
+    first_xp = reward_system.award_rewards(first).winners[0].experience
+    second_xp = reward_system.award_rewards(second).winners[0].experience
+
+    assert first_xp > 0
+    assert second_xp == first_xp
+
+
 def test_award_rewards_multipliers_do_not_stack(setup_combat):
     loser, winner, damage_tracker, reward_system, _, _, _ = setup_combat
     winner.held_item = DummyItem(ExperienceMethod.DEFAULT, 2.0)
@@ -638,6 +671,31 @@ def test_award_rewards_multipliers_do_not_stack(setup_combat):
 
     base_money = int(loser.level * loser.money_modifier)
     assert rewards.prize == int(base_money * 3.0)
+
+
+def test_award_rewards_records_base_and_final_for_each_adjusted_value(
+    setup_combat,
+):
+    loser, winner, _, reward_system, _, _, _ = setup_combat
+    reward_system.calculator.multipliers = RewardMultipliers(
+        experience=2.0, money=3.0
+    )
+    base_money = int(loser.level * loser.money_modifier)
+
+    rewards = reward_system.award_rewards(loser)
+
+    by_kind = {adj.kind: adj for adj in rewards.adjustments}
+    money = by_kind["money"]
+    assert (money.base, money.multiplier, money.final) == (
+        base_money,
+        3.0,
+        rewards.prize,
+    )
+    experience = next(
+        adj for adj in rewards.adjustments if adj.recipient == winner.slug
+    )
+    assert experience.final == rewards.winners[0].experience
+    assert experience.multiplier == 2.0
 
 
 def test_award_rewards_player_owned_loser_pays_nothing(setup_combat):

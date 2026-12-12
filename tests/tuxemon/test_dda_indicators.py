@@ -80,14 +80,14 @@ def test_uses_current_maximum_hp_after_level_up():
     assert result.player_health == pytest.approx(100 / 150)
 
 
-def test_excludes_monsters_already_fainted_from_baseline():
+def test_counts_monsters_already_fainted_at_start_in_team_size():
     initial = snapshot(1, [100, 0], [100])
-    current = snapshot(2, [25, 100], [100])
+    current = snapshot(2, [25, 0], [100])
 
     result = calculate_combat_indicators(initial, current).indicators
 
-    assert result.player_health == pytest.approx(0.25)
-    assert result.player_availability == 1
+    assert result.player_health == pytest.approx(25 / 200)
+    assert result.player_availability == pytest.approx(0.5)
 
 
 @pytest.mark.parametrize(

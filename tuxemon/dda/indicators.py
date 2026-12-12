@@ -117,19 +117,21 @@ def _summarize_team(
     observed: dict[str, SnapshotMember],
     is_player: bool,
 ) -> tuple[float, float] | None:
-    """Summarizes the health and availability of a team based on the observed snapshot.
+    """Summarizes the health and availability of a whole team from the observed snapshot.
 
+    The team is defined by the baseline, including monsters already fainted at the start,
+    so a team that entered the battle short of monsters is reported as such.
     Returns None when the team had no initially available monsters.
     """
-
-    members = [
-        observed[key]
+    keys = [
+        key
         for key, member in baseline.items()
-        if member.is_player is is_player and not member.fainted
+        if member.is_player is is_player
     ]
-    if not members:
+    if not any(not baseline[key].fainted for key in keys):
         return None
 
+    members = [observed[key] for key in keys]
     health = sum(member.current_hp for member in members)
     maximum = sum(member.max_hp for member in members)
     available = sum(not member.fainted for member in members)

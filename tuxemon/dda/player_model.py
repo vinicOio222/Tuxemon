@@ -26,7 +26,8 @@ class PlayerModel:
     """Represents the player's model in the DDA system.
 
     The model maintains a sliding window of recent battles and tracks the player's
-    performance, including fainted monsters and combat indicators.
+    performance, including fainted monsters and combat indicators. It is used as context
+    for the DDA system to adapt difficulty dynamically.
 
     * Maintains a sliding window of recent battles.
     * Tracks fainted monsters and combat indicators.
@@ -45,19 +46,24 @@ class PlayerModel:
         """Reset the player's model state."""
         self._recent.clear()
         self._battle_id: str | None = None
-        self._baseline: TelemetryEvent | None = None
         self._fainted: set[str] = set()
+        self._last_turn = 0
+        self._closed = True
+        self._clear_battle()
+
+    def _clear_battle(self) -> None:
+        """Drop the per-battle state while keeping the battle history."""
+        self._baseline: TelemetryEvent | None = None
+        self._fainted.clear()
         self._current: BattleRecord | None = None
         self._unavailable_reason: str | None = None
         self._roster_changed = False
         self._combat_frozen = False
-        self._last_turn = 0
-        self._closed = True
 
     def _mark_unavailable(self, reason: str | None) -> None:
         self._current = None
         self._unavailable_reason = reason
-        logger.error(
+        logger.warning(
             "Battle indicators unavailable for %s: %s", self._battle_id, reason
         )
 
@@ -87,12 +93,7 @@ class PlayerModel:
             return
 
         self._battle_id = event.battle_id
-        self._baseline = None
-        self._fainted.clear()
-        self._current = None
-        self._unavailable_reason = None
-        self._roster_changed = False
-        self._combat_frozen = False
+        self._clear_battle()
         self._last_turn = event.turn
         self._closed = False
 
@@ -108,8 +109,12 @@ class PlayerModel:
             return
 
         phase = event.data.get("snapshot_phase")
+        # Rewards can change max HP (level-ups), so the reward snapshots that
+        # follow a turn's pre-reward state keep those indicators until the next turn.
+        if phase in (SnapshotPhase.DECISION, SnapshotPhase.BEFORE_REWARDS):
+            self._combat_frozen = False
+
         if self._combat_frozen:
-            # Rewards are applied after combat; keep the pre-reward indicators.
             if self._current is not None:
                 self._current = replace(
                     self._current, turns=event.turn, health_phase=phase
@@ -180,9 +185,7 @@ class PlayerModel:
         """
 
         if event.data.get("aborted") is True:
-            self._baseline = None
-            self._fainted.clear()
-            self._current = None
+            self._clear_battle()
             self._unavailable_reason = "Battle aborted"
             self._closed = True
             return
@@ -211,8 +214,7 @@ class PlayerModel:
         self._closed = True
 
     def get_indicators(self) -> PlayerIndicators:
-        # Creates as dict representation of the current and recent
-        # battle records, along with aggregated statistics.
+        """Return the current battle record and aggregates of recent battles."""
         outcomes = {
             outcome: sum(row.outcome == outcome for row in self._recent)
             for outcome in OutcomesType.members()

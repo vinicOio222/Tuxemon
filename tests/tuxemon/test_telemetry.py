@@ -11,6 +11,7 @@ from tuxemon.base_client import BaseClient
 from tuxemon.combat.combat_context import BattleMode, CombatType
 from tuxemon.combat.machine import CombatPhase
 from tuxemon.dda.player_model import PlayerModel
+from tuxemon.dda.policy import NEUTRAL_MULTIPLIERS
 from tuxemon.dda.telemetry import TelemetryExporter, TelemetryRecorder
 from tuxemon.dda.types import OutcomesType, TelemetryEventType
 from tuxemon.game_variables import PlayerVariablesManager
@@ -211,9 +212,12 @@ def test_observation_is_not_created_outside_scope(
     context.combat_type = combat_type
     context.battle_mode = battle_mode
 
-    assert create_dda_controller(
-        context, enabled, PlayerModel(), TelemetryRecorder()
-    ) is None
+    assert (
+        create_dda_controller(
+            context, enabled, PlayerModel(), TelemetryRecorder()
+        )
+        is None
+    )
     context.session.player.game_variables.get.assert_not_called()
 
 
@@ -234,9 +238,12 @@ def test_old_save_without_campaign_keeps_observation_disabled(caplog):
     context.battle_mode = BattleMode.SINGLE
     context.session.player.game_variables.get.return_value = None
 
-    assert create_dda_controller(
-        context, True, PlayerModel(), TelemetryRecorder()
-    ) is None
+    assert (
+        create_dda_controller(
+            context, True, PlayerModel(), TelemetryRecorder()
+        )
+        is None
+    )
     assert "campaign is missing from save" in caplog.text
 
 
@@ -269,9 +276,15 @@ def test_new_campaign_identifier_survives_game_variable_restore(monkeypatch):
     context.session.player.game_variables = restored
 
     assert restored.get("dda_campaign") == "tuxemon"
-    assert create_dda_controller(
-        context, restored.get("dda_enabled"), PlayerModel(), TelemetryRecorder()
-    ) is not None
+    assert (
+        create_dda_controller(
+            context,
+            restored.get("dda_enabled"),
+            PlayerModel(),
+            TelemetryRecorder(),
+        )
+        is not None
+    )
 
 
 @pytest.mark.parametrize(
@@ -667,6 +680,8 @@ def test_rewards_record_health_and_level_before_and_after(
     state.combat_session = MagicMock()
     state.combat_session.turn = 3
     state.combat_session.players = [SimpleNamespace(monsters=[monster])]
+    state.reward_multipliers = NEUTRAL_MULTIPLIERS
+    state.reward_adjustments_recorded = False
     state.telemetry_recorder = TelemetryRecorder(output_dir=tmp_path)
     reward_system = MagicMock()
 

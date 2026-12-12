@@ -4,20 +4,26 @@ from datetime import datetime
 
 import pytest
 
-from tuxemon.dda.controller import ObservationController
+from tuxemon.dda.controller import DDAController
 from tuxemon.dda.knowledge import load_dda_settings
 from tuxemon.dda.player_model import PlayerModel
 from tuxemon.dda.telemetry import TelemetryRecorder
-from tuxemon.dda.types import TelemetryEvent, TelemetryEventType
+from tuxemon.dda.types import (
+    DDAAnalysisMode,
+    TelemetryEvent,
+    TelemetryEventType,
+)
 
 
 @pytest.fixture
 def observation(tmp_path):
-    settings = load_dda_settings("tuxemon")
-    assert settings.enabled and settings.mode == "observation"
+    settings = load_dda_settings("tuxemon").model_copy(
+        update={"mode": DDAAnalysisMode.OBSERVATION}
+    )
+    assert settings.enabled
     model = PlayerModel()
     recorder = TelemetryRecorder(output_dir=tmp_path, on_event=model.observe)
-    controller = ObservationController(settings, model, recorder)
+    controller = DDAController(settings, model, recorder)
     recorder.record_battle_start(0, "trainer", "single")
     return controller, recorder
 
@@ -62,7 +68,7 @@ def test_observation_records_once_without_mutating_snapshot(observation):
     assert analyses[0].data["mode"] == "observation"
     assert analyses[0].data["config_version"] == 1
     assert analyses[0].data["indicators"]["player_health"] == 1.0
-    assert analyses[0].data["pressure"] == pytest.approx(0.5)
+    assert analyses[0].data["performance"] == pytest.approx(0.5)
     assert analyses[0].data["memberships"]
     assert analyses[0].data["activated_rules"]
 
@@ -79,7 +85,7 @@ def test_failed_or_stale_snapshot_is_never_analyzed(observation):
         if event.event_type == TelemetryEventType.DDA_ANALYSIS
     ]
     assert len(analyses) == 2
-    assert all(item["pressure"] is None for item in analyses)
+    assert all(item["performance"] is None for item in analyses)
     assert all(item["unavailable_reason"] for item in analyses)
 
 
@@ -123,7 +129,7 @@ def test_disabled_mode_cannot_construct_controller(observation):
         update={"mode": "disabled"}
     )
     with pytest.raises(ValueError, match="observation"):
-        ObservationController(settings, PlayerModel(), recorder)
+        DDAController(settings, PlayerModel(), recorder)
 
 
 def test_missing_indicators_produce_unavailable_analysis(observation):
@@ -133,7 +139,7 @@ def test_missing_indicators_produce_unavailable_analysis(observation):
     analysis = recorder.events[-1]
     assert analysis.event_type == TelemetryEventType.DDA_ANALYSIS
     assert analysis.data["indicators"] is None
-    assert analysis.data["pressure"] is None
+    assert analysis.data["performance"] is None
     assert analysis.data["unavailable_reason"]
 
 
@@ -145,10 +151,34 @@ def test_controllers_are_isolated_between_battles(observation, tmp_path):
 
     model = PlayerModel()
     recorder = TelemetryRecorder(output_dir=tmp_path, on_event=model.observe)
-    second = ObservationController(load_dda_settings("tuxemon"), model, recorder)
+    second = DDAController(load_dda_settings("tuxemon"), model, recorder)
     recorder.record_battle_start(0, "trainer", "single")
     snapshot(recorder, 1)
     second.analyze(1, True)
 
     assert recorder.events[-1].event_type == TelemetryEventType.DDA_ANALYSIS
-    assert recorder.events[-1].data["pressure"] == pytest.approx(0.5)
+    assert recorder.events[-1].data["performance"] == pytest.approx(0.5)
+
+
+def test_finish_battle_records_active_result_once(tmp_path):
+    model = PlayerModel()
+    recorder = TelemetryRecorder(output_dir=tmp_path, on_event=model.observe)
+    controller = DDAController(load_dda_settings("tuxemon"), model, recorder)
+    recorder.record_battle_start(0, "trainer", "single")
+    snapshot(recorder, 1)
+    controller.analyze(1, True)
+
+    state = controller.finish_battle("win")
+    assert state is not None
+    assert len(state.scores) == 1
+    assert controller.finish_battle("win") is None
+    assert len(controller.reward_state.scores) == 1
+
+
+def test_finish_battle_is_ignored_in_observation(observation):
+    controller, recorder = observation
+    snapshot(recorder, 1)
+    controller.analyze(1, True)
+
+    assert controller.finish_battle("win") is None
+    assert controller.reward_state.scores == ()
