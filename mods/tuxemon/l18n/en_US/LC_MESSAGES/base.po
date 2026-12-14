@@ -4781,6 +4781,42 @@ msgstr "New Game"
 msgid "menu_options"
 msgstr "Options"
 
+msgid "menu_dda_status"
+msgstr "Adaptation"
+
+msgid "menu_dda_inactive"
+msgstr "Reward adaptation inactive"
+
+msgid "menu_dda_unavailable"
+msgstr "Adaptation unavailable"
+
+msgid "menu_dda_collecting"
+msgstr "Collecting battle data"
+
+msgid "menu_dda_normal"
+msgstr "Normal rewards"
+
+msgid "menu_dda_reduced"
+msgstr "Reduced rewards"
+
+msgid "menu_dda_increased"
+msgstr "Increased rewards"
+
+msgid "menu_dda_adjusted"
+msgstr "Adjusted rewards"
+
+msgid "menu_dda_experience"
+msgstr "Experience"
+
+msgid "menu_dda_money"
+msgstr "Money"
+
+msgid "menu_dda_percent"
+msgstr "Percentage of normal rewards:"
+
+msgid "menu_dda_next_battle"
+msgstr "Applies to the next single trainer battle."
+
 msgid "menu_missions"
 msgstr "Missions"
 

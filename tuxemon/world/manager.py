@@ -257,6 +257,9 @@ class WorldMenuManager:
                 )
             )
 
+        current_menu.append(
+            self._menu_item("menu_dda_status", "DDAStatusState", **param)
+        )
         current_menu.append(self._menu_item("menu_options", "ControlState"))
 
         current_menu.append(

@@ -313,8 +313,47 @@ msgstr "Multijogador"
 msgid "menu_new_game"
 msgstr "Novo Jogo"
 
+msgid "menu_back"
+msgstr "Voltar"
+
 msgid "menu_options"
 msgstr "Opções"
+
+msgid "menu_dda_status"
+msgstr "Adaptação"
+
+msgid "menu_dda_inactive"
+msgstr "Adaptação de recompensas inativa"
+
+msgid "menu_dda_unavailable"
+msgstr "Adaptação indisponível"
+
+msgid "menu_dda_collecting"
+msgstr "Coletando dados de combate"
+
+msgid "menu_dda_normal"
+msgstr "Recompensas normais"
+
+msgid "menu_dda_reduced"
+msgstr "Recompensas reduzidas"
+
+msgid "menu_dda_increased"
+msgstr "Recompensas aumentadas"
+
+msgid "menu_dda_adjusted"
+msgstr "Recompensas ajustadas"
+
+msgid "menu_dda_experience"
+msgstr "Experiência"
+
+msgid "menu_dda_money"
+msgstr "Dinheiro"
+
+msgid "menu_dda_percent"
+msgstr "Porcentagem da recompensa normal:"
+
+msgid "menu_dda_next_battle"
+msgstr "Válido para a próxima batalha individual contra treinador."
 
 msgid "menu_player"
 msgstr "Jogador"

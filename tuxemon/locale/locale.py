@@ -22,7 +22,6 @@ logger = logging.getLogger(__name__)
 FALLBACK_LOCALE = "en_US"
 LOCALE_DIR = "l18n"
 LOCALE_CONFIG = CONFIG.locale
-ONE_WEEK = 7 * 24 * 60 * 60  # seconds
 
 
 class TranslatorManager:
@@ -90,23 +89,17 @@ class TranslatorManager:
             logger.warning(f".mo stat failed, assuming missing: {e}")
             mo_mtime = 0
 
-        delta = po_mtime - mo_mtime
-
         if recompile_translations:
             logger.debug(f"Forced recompilation for: {mo_path}")
             return True
         elif not mo_path.exists():
             logger.debug(f".mo file missing, compiling: {mo_path}")
             return True
-        elif po_mtime > mo_mtime and delta > ONE_WEEK:
-            logger.info(
-                f"Recompiled .mo due to freshness gap ({delta:.2f}s): {mo_path}"
-            )
+        elif po_mtime > mo_mtime:
+            logger.debug(f"Translation source is newer: {mo_path}")
             return True
         else:
-            logger.debug(
-                f"No recompilation needed for: {mo_path} (delta: {delta:.2f}s)"
-            )
+            logger.debug(f"No recompilation needed for: {mo_path}")
             return False
 
     def clean_stale_translations(self) -> None:

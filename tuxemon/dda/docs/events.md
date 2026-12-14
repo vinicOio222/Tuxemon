@@ -156,6 +156,10 @@ without a `mode` retain telemetry and default to `disabled` observation.
 Observation requires both the saved DDA switch and a currently enabled,
 valid campaign configuration with `mode: observation`.
 
+The world menu's Adaptation panel shows the saved experience and money
+multipliers for the next eligible single trainer battle. It also indicates
+when reward adaptation is inactive or still collecting battle data.
+
 When enabled, the client exports finalized battles in the background. A failed disk write is
 retried once; persistent failures and a full export queue are logged. A normal
 shutdown waits for accepted exports. A forced termination cannot finalize an

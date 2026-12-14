@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0
 # Copyright (c) 2014-2026 William Edwards <shadowapex@gmail.com>, Benjamin Bean <superman2k5@gmail.com>
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from tuxemon.locale.finder import LocaleInfo
 from tuxemon.locale.locale import TranslatorManager
 
 
@@ -42,6 +44,20 @@ def test_collect_and_compile_translations(
         manager.collect_and_compile_translations(recompile_translations=True)
 
     gettext_compiler.compile_gettext.assert_called_once()
+
+
+def test_newer_translation_source_recompiles_without_waiting_a_week(
+    manager, tmp_path
+):
+    po_path = tmp_path / "base.po"
+    mo_path = tmp_path / "base.mo"
+    po_path.touch()
+    mo_path.touch()
+    os.utime(mo_path, (1000, 1000))
+    os.utime(po_path, (1001, 1001))
+    info = LocaleInfo("en_US", "LC_MESSAGES", "base", po_path)
+
+    assert manager._should_compile_translation(info, mo_path, False)
 
 
 def test_load_translator_for_domain(manager):
