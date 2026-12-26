@@ -119,6 +119,12 @@ class RewardSettings(BaseModel):
     gain: float = Field(
         0.5, gt=0, le=2, description="Multiplier change per unit of error."
     )
+    step_fraction: float = Field(
+        0.2,
+        gt=0,
+        le=1,
+        description="Share of the distance to the target moved per battle.",
+    )
     max_step: float = Field(
         0.05, gt=0, le=0.5, description="Largest change per completed battle."
     )

@@ -86,12 +86,19 @@ def _plan_multiplier(
     desired = _clamp(
         1.0 - settings.gain * excess, bounds.minimum, bounds.maximum
     )
-    step = _clamp(desired - current, -settings.max_step, settings.max_step)
+    # Move only a fraction of the distance to the target, capped by max_step,
+    # so one battle never jumps straight to the bound.
+    step = _clamp(
+        settings.step_fraction * (desired - current),
+        -settings.max_step,
+        settings.max_step,
+    )
     new = round(_clamp(current + step, bounds.minimum, bounds.maximum), 4)
     return (
         new,
         f"mean score {mean_score:+.3f}, excess {excess:+.3f}, "
-        f"desired {desired:.4f}, step {step:+.4f} (max +/-{settings.max_step})",
+        f"desired {desired:.4f}, step {step:+.4f} "
+        f"(fraction {settings.step_fraction}, max +/-{settings.max_step})",
     )
 
 
