@@ -64,14 +64,33 @@ def test_dominant_player_gets_smaller_rewards_with_limited_step() -> None:
     settings = make_settings()
     bounds = settings.experience
     result = _plan_multiplier(1.0, (0.9, 0.9, 0.9), bounds, settings)[0]
-    assert result == pytest.approx(0.95)
+    assert result == pytest.approx(0.96)
+
+
+def test_wins_lower_rewards_gradually_not_to_the_bound() -> None:
+    settings = make_settings(max_step=0.25, gain=2.0, deadband=0.05)
+    bounds = RewardBoundSettings(minimum=0.3, maximum=1.2)
+    result = _plan_multiplier(1.0, (0.4, 0.4, 0.4), bounds, settings)[0]
+    assert result == pytest.approx(0.86)
+
+
+def test_one_loss_among_wins_only_partly_lowers_rewards() -> None:
+    settings = make_settings(max_step=0.25, gain=2.0, deadband=0.05)
+    bounds = RewardBoundSettings(minimum=0.3, maximum=1.2)
+    result = _plan_multiplier(1.0, (0.4, 0.4, -0.4), bounds, settings)[0]
+    assert result == pytest.approx(0.9667, abs=1e-4)
 
 
 def test_struggling_player_gets_larger_rewards_clamped_to_bounds() -> None:
     settings = make_settings(max_step=0.5)
     bounds = RewardBoundSettings(minimum=0.8, maximum=1.1)
-    result = _plan_multiplier(1.0, (-1.0, -1.0, -1.0), bounds, settings)[0]
-    assert result == 1.1
+    first = _plan_multiplier(1.0, (-1.0, -1.0, -1.0), bounds, settings)[0]
+    assert first == pytest.approx(1.02)
+
+    current = 1.0
+    for _ in range(50):
+        current = _plan_multiplier(current, (-1.0,) * 3, bounds, settings)[0]
+    assert current == pytest.approx(1.1, abs=1e-3)
 
 
 def test_record_battle_keeps_only_the_window() -> None:

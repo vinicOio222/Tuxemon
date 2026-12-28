@@ -156,7 +156,7 @@ replay tool remains future work.
 	or when no rule activates; never convert it into an adjustment.
 - [x] Return membership degrees, activated rule names, output-term
 	activations, and the crisp performance for explainability.
-- [ ] Calibrate parameters across multiple battles, not a single victory.
+- [x] Calibrate parameters across multiple battles, not a single victory.
 - [x] Test boundaries, overlaps, complete rule coverage, finite values,
 	determinism, and expected trends in controlled scenarios.
 - [x] Reframe the output from relative combat pressure to player performance
@@ -182,7 +182,7 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 
 - [x] Per-campaign switch in `mods/<slug>/dda.yaml` (`version`, `enabled`;
 	missing or invalid means disabled), stored in the `dda_enabled` variable.
-- [ ] Extend dda.yaml with modes, inputs, rules, adjustment bounds (reward
+- [x] Extend dda.yaml with modes, inputs, rules, adjustment bounds (reward
 	multipliers and attribute modifier limits), intervals, and eligible trainer
 	battles.
 - [x] Separate immutable configuration from battle state and recent history.
@@ -190,12 +190,13 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 - [x] Record the configuration version used in each experiment.
 - [x] Reject invalid rules/references and use disabled or observation mode
 	on failure, with clear diagnostics.
-- [ ] Test incomplete YAML, inverted bounds, unknown versions, and isolation
+- [x] Test incomplete YAML, inverted bounds, unknown versions, and isolation
 	between two battles.
-- [ ] Decide whether performance history and adjustment state must persist in
-	saves. Rewards: decided and persisted (`dda_reward_state`); attributes: open. This decision gates persistent attribute changes (section 7). Do not
-	change the save format without a requirement and compatibility tests for old
-	saves.
+- [x] Decide whether performance history and adjustment state must persist in
+	saves. Rewards are persisted (`dda_reward_state`). Attribute-profile
+	persistence remains open and must be decided before cross-battle attribute
+	adjustment is enabled. Do not change the save format without a requirement
+	and compatibility tests for old saves.
 
 ## 5. Controller: Observation Mode
 
@@ -228,7 +229,7 @@ contract](./docs/fuzzy.md) for assumptions and limitations.
 - [ ] Smooth signals/history only when necessary and justified.
 - [x] Compute plans only from completed battles. Apply them to the next battle,
 	never mid-battle and never retroactively to rewards already awarded.
-- [ ] Do not adapt with insufficient evidence, for excluded trainers, or when the
+- [x] Do not adapt with insufficient evidence, for excluded trainers, or when the
 	save has no valid history.
 - [ ] Account for the feedback loop: higher rewards or stronger monsters change
 	the player's future performance. Check for runaway progression.
@@ -252,21 +253,44 @@ Phase A, rewards (first active phase):
 - [ ] Decide on item rewards (extra drops or bonus items) only after the
 	experience and money phase. They change the inventory and need their own tests.
 
-Phase B, monster attributes (after the persistence decision in section 4):
+Phase B, monster resistance attributes (after the attribute-state persistence
+decision in section 4):
 
-- [ ] Choose the first attribute to modify. Add others only after a measured
-	change in combat outcomes from the first.
-- [ ] Implement modifiers as a layer over the computed properties of Monster
-	(hp, melee, ranged, armour, dodge, speed), not as direct writes to base stats.
-- [ ] Implement temporary (battle-local, restored at the end) modifiers first.
-	Persistent modifiers need the decision in section 4 and save compatibility tests.
-- [ ] Bound modifiers per monster, per step, and in total. Do not modify species
-	data or shared cached objects.
-- [ ] Apply attribute modifiers at battle start only. Do not change HP or
-	rewrite actions in progress.
-- [ ] Emit dda_applied with the effective attribute values.
-- [ ] Test disabled-mode equivalence to the original game, bounds, restoration
-	after battle, and absence of state leakage between battles.
+- [ ] Gate implementation on Phase A reward behavior being tested, and decide
+	whether the attribute adjustment profile/history is saved across sessions.
+	Keep battle-local application temporary either way; do not persist modified
+	Monster stats.
+- [ ] Define the eligible defenses and their mapping before configuring them:
+	`armour` protects `melee` and `reach` techniques; `dodge` protects `touch`
+	and `ranged` techniques (`mods/range_map.yaml`). Leave `reliable`/`resist`
+	out of scope unless separately justified.
+- [ ] Define an attribute adjustment profile separate from reward multipliers.
+	Specify bounds, neutral value (`1.0`), per-battle step and minimum adjustment
+	interval; neutral settings must preserve the exact unmodified values.
+- [ ] Reuse completed-battle performance history and the policy's evidence
+	requirements. Increase player-team resistance only after sustained heavy
+	struggle, and trainer-team resistance only after sustained player dominance;
+	neutral or insufficient evidence must leave both teams unchanged.
+- [ ] Define whether armour and dodge adjust independently or together, and
+	justify their starting bounds/step using controlled combat outcomes rather
+	than arbitrary values. Do not expand to other Monster attributes in this phase.
+- [ ] Apply modifiers only to eligible monsters at battle start, through a
+	battle-local layer over computed properties (`armour` and `dodge`), not by
+	writing base stats, species data, saves, or shared cached objects. Keep the
+	values fixed for the rest of that battle and discard the layer at its end.
+- [ ] Bound each effective value and its per-battle change; validate malformed
+	or inverted configuration and fall back to no attribute adjustment with a
+	clear diagnostic.
+- [ ] Emit `dda_applied` details sufficient to explain each change: battle and
+	monster identity, team, attribute, base/effective value, adjustment, and
+	policy reason/configuration version.
+- [ ] Test disabled/observation equivalence, both adjustment directions,
+	neutral and insufficient-evidence behavior, bounds/step/interval, exact
+	restoration after battle, save compatibility for the chosen profile-state
+	design, and no leakage across monsters or battles.
+- [ ] Validate the first active resistance configuration in controlled trainer
+	battles against the unchanged baseline; measure damage and battle outcomes
+	before considering additional attributes.
 
 ## 8. Integration, Fixes, and Evaluation
 
@@ -304,8 +328,10 @@ Phase B, monster attributes (after the persistence decision in section 4):
    recorded outcomes through offline replay.
 3. Integrate the controller in observation mode without changing rewards or attributes.
 4. Implement the policy and the reward multiplier adapter; validate controlled active mode.
-5. Decide persistence, then implement temporary attribute modifiers; add persistent
-   ones only if justified and compatible with old saves.
+5. Test Phase A rewards, decide how attribute policy state persists, then
+   implement temporary resistance modifiers and validate them against a
+   baseline; add persistent Monster changes only if justified and compatible
+   with old saves.
 6. Fix regressions, calibrate, and freeze the experimental configuration.
 7. Evaluate against the baseline and complete documentation and reproduction.
 
